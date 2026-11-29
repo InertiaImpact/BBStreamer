@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { configured, printerIds, readConfig, streamProfile } from './config.mjs';
+import { configured, readConfig, streamProfile } from './config.mjs';
 import { YouTube, watchUrl } from './integrations.mjs';
 import { Encoders, encode, openOverlay, previewOverlay } from './media.mjs';
 import { activeStates, differentJob, PrinterMonitor } from './printer.mjs';
@@ -54,8 +54,15 @@ export class Controller {
     this.retries.clear();
     this.media.encoders.clear();
     this.avoidEncoders.clear();
-    for (const id of printerIds) {
-      const printer = config.printers[id];
+    for (const [id, view] of this.views) {
+      if (Object.hasOwn(config.printers, id)) continue;
+      this.views.delete(id);
+      view.monitor?.close();
+      const job = this.store.active(id);
+      if (job) this.finish(job, 'Printer removed');
+      if (this.previewing?.printer === id) this.previewing.abort.abort();
+    }
+    for (const [id, printer] of Object.entries(config.printers)) {
       const code = this.store.credentials.printers?.[id];
       const key = JSON.stringify([printer.host, printer.port, printer.serial, printer.fingerprint, code]);
       const view = this.views.get(id);
@@ -183,6 +190,10 @@ export class Controller {
     this.refreshPrinters();
     const busy = new Set();
     for (let job of this.store.unsettled()) {
+      if (!job.endedAt && !Object.hasOwn(this.config.printers, job.printer)) {
+        this.finish(job, 'Printer removed');
+        job = this.store.job(job.id);
+      }
       if (job.endedAt) {
         this.stopSession(job.id);
         if (!job.youtubeDone && job.channelId) {
@@ -213,10 +224,10 @@ export class Controller {
           if (this.now() >= (this.nextYouTubePoll.get(job.id) ?? 0)) {
             this.run('YouTube', job, () => this.checkBroadcast(job));
           }
-        } else if (!session && this.sessions.size < this.config.maxStreams &&
+        } else if (!session && this.config.printers[job.printer].overlay && this.sessions.size < this.config.maxStreams &&
             channel && (job.channelId || this.config.automatic)) {
           this.run('YouTube', job, async () => {
-            if (this.sessions.size >= this.config.maxStreams || this.previewing) return;
+            if (this.sessions.size >= this.config.maxStreams || this.previewing || this.store.job(job.id).endedAt) return;
             if (!job.channelId) {
               job = this.store.patchJob(job.id, {
                 channelId: this.store.credentials.google.channel.id, privacy: this.config.privacy,
@@ -263,10 +274,11 @@ export class Controller {
   }
 
   async startSession(job) {
+    const overlay = this.config.printers[job.printer]?.overlay;
     if (this.sessions.size >= this.config.maxStreams || this.sessions.has(job.id) ||
         [...this.sessions.values()].some(session => session.printer === job.printer) ||
-        this.previewing || this.store.job(job.id).endedAt) return;
-    const config = { ...this.config, overlay: this.config.printers[job.printer].overlay };
+        !overlay || this.previewing || this.store.job(job.id).endedAt) return;
+    const config = { ...this.config, overlay };
     const profile = streamProfile(config);
     const session = { printer: job.printer, abort: new AbortController() };
     this.sessions.set(job.id, session);
@@ -497,16 +509,18 @@ export class Controller {
   }
 
   preview(id) {
+    const printer = this.config.printers[id];
+    if (!printer?.overlay) throw new Error('Enter the BambuBoard /live URL for this printer in Settings.');
     if (this.previewing || this.sessions.size) throw new Error('Preview is available while the encoders are idle.');
     const abort = new AbortController();
-    const promise = this.media.previewOverlay(this.config, this.config.printers[id], abort.signal)
+    const promise = this.media.previewOverlay(this.config, printer, abort.signal)
       .finally(() => { this.previewing = null; });
-    this.previewing = { abort, promise };
+    this.previewing = { printer: id, abort, promise };
     return promise;
   }
 
   snapshot() {
-    const printers = Object.fromEntries(printerIds.map(id => {
+    const printers = Object.fromEntries(Object.entries(this.config.printers).map(([id, printer]) => {
       const view = this.views.get(id);
       const job = this.store.active(id);
       const session = this.sessions.get(job?.id);
@@ -515,8 +529,9 @@ export class Controller {
       const phase = !job ? 'Idle' : job.remoteClosed ? 'Broadcast ended' :
         session?.media && !session.stopping ? job.broadcastLife === 'live' && session.media.metrics.frames > 0 ? 'On air' : 'Sending to YouTube' :
         session && !session.stopping ? 'Starting' :
-        error ? 'Retrying' : this.config.automatic || job.channelId ? 'Waiting to stream' : 'Monitoring';
+        error ? 'Retrying' : printer.overlay && (this.config.automatic || job.channelId) ? 'Waiting to stream' : 'Monitoring';
       return [id, {
+        name: printer.name, overlay: printer.overlay,
         connection: view.connection === 'Connected' && !this.fresh(view) ? 'Telemetry stale' : view.connection,
         observedAt: view.report?.observedAt, report: view.report, phase, job, metrics: session?.media?.metrics,
         error, discordError, url: job?.broadcastId ? watchUrl(job.broadcastId) : null,

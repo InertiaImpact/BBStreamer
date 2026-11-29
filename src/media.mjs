@@ -201,7 +201,7 @@ export class Encoders {
   constructor() { this.cache = new Map(); }
 
   async choose(config, profile, avoid = new Set()) {
-    const binary = config.ffmpeg || 'ffmpeg';
+    const binary = config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg';
     const candidates = config.encoder === 'auto' ? Object.keys(codecOptions).slice(1).concat('libx264') : [config.encoder];
     for (const encoder of candidates) {
       if (avoid.has(encoder)) continue;
@@ -258,7 +258,7 @@ function ffmpegError(stderr, encoder) {
 }
 
 export function encode({ overlay, config, profile, encoder, destination, caFile, onError }) {
-  const child = spawn(config.ffmpeg || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile), {
+  const child = spawn(config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile), {
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
   const metrics = { encoder, frames: 0, fps: 0, captureFps: 0, speed: 0 };

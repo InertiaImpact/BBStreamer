@@ -1,11 +1,10 @@
 const byId = id => document.getElementById(id);
 const form = byId('config');
 const fields = form.elements;
-const printerIds = ['x1c', 'h2c'];
-const cards = {};
-const printerFields = {};
+const cards = new Map();
+const printerFields = new Map();
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-let config, csrf, snapshot, googleSaved;
+let config, csrf, snapshot, googleSaved, signInOnHost, configRevision;
 let polling = false;
 let previewRun = 0;
 
@@ -38,22 +37,50 @@ function show(page) {
   }
 }
 
-for (const id of printerIds) {
+function addCard(id) {
   const card = byId('printer-card').content.firstElementChild.cloneNode(true);
   card.querySelector('.preview-button').addEventListener('click', () => preview(id));
+  card.querySelector('.local-overlay').addEventListener('click', () => preview(id));
+  card.querySelector('.configure-overlay-on-pc').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await api('overlay/configure-on-pc', { printer: id });
+      notice('The BambuBoard layout editor opened on the BBStreamer PC.');
+    } catch (error) { notice(error.message, true); }
+    finally { button.disabled = false; }
+  });
   byId('printer-grid').append(card);
-  cards[id] = card;
+  cards.set(id, card);
+  return card;
+}
 
+function addPrinterEditor(id, printer = { name: 'New printer', port: 8883 }, saved = false) {
   const editor = byId('printer-form').content.firstElementChild.cloneNode(true);
-  editor.querySelector('h3').textContent = id.toUpperCase();
+  const entries = Object.fromEntries([...editor.querySelectorAll('[data-field]')].map(field => [field.dataset.field, field]));
+  for (const [key, field] of Object.entries(entries)) field.value = printer[key] ?? '';
+  const heading = editor.querySelector('h3');
+  const rename = () => { heading.textContent = entries.name.value.trim() || 'New printer'; };
+  entries.name.addEventListener('input', rename);
+  rename();
+  entries.accessCode.placeholder = saved ? 'Saved · leave blank to keep' : '';
+  editor.querySelector('.remove-printer').addEventListener('click', () => {
+    const job = snapshot?.printers[id]?.job;
+    if (job && !window.confirm(`Remove ${heading.textContent}? Saving your changes will end BBStreamer’s tracking of this print.`)) return;
+    printerFields.delete(id);
+    editor.remove();
+  });
   byId('printer-settings').append(editor);
-  printerFields[id] = Object.fromEntries([...editor.querySelectorAll('[data-field]')].map(field => [field.dataset.field, field]));
+  printerFields.set(id, entries);
+  return entries.name;
 }
 
 async function settings() {
   const data = await api('config');
   config = data.config;
   csrf = data.csrf;
+  configRevision = data.revision;
+  signInOnHost = data.signInOnHost;
   googleSaved = data.saved.google;
   byId('youtube-signin-location').hidden = !data.signInOnHost;
   byId('youtube-connect').textContent = googleSaved ? 'Reconnect YouTube' : 'Connect YouTube';
@@ -62,15 +89,10 @@ async function settings() {
     if (fields[key].type === 'checkbox') fields[key].checked = config[key];
     else fields[key].value = config[key];
   }
-  for (const id of printerIds) {
-    for (const [key, field] of Object.entries(printerFields[id])) {
-      field.value = config.printers[id][key] ?? '';
-    }
-    printerFields[id].accessCode.placeholder = data.saved.printers[id] ? 'Saved · leave blank to keep' : '';
-    const link = cards[id].querySelector('.overlay-link');
-    const overlay = new URL(config.printers[id].overlay);
-    if (data.signInOnHost && ['127.0.0.1', 'localhost'].includes(overlay.hostname)) overlay.hostname = location.hostname;
-    link.href = overlay.href;
+  byId('printer-settings').replaceChildren();
+  printerFields.clear();
+  for (const [id, printer] of Object.entries(config.printers)) {
+    addPrinterEditor(id, printer, data.saved.printers[id]);
   }
   fields.discordToken.value = '';
   fields.discordToken.placeholder = data.saved.discord ? 'Saved · leave blank to keep' : 'Optional';
@@ -98,11 +120,18 @@ function draw(state) {
   const activity = state.streamCount ? ` · ${state.streamCount} of ${state.maxStreams} capture slots in use` : '';
   byId('automation-summary').textContent = (state.automatic ? 'Automatic streaming enabled' : 'Automatic streaming off') + activity;
   byId('google-status').textContent = state.channel ? `Connected to ${state.channel.name}` : 'No channel connected';
-  for (const id of printerIds) {
-    const card = cards[id];
-    const { connection, report, phase, job, metrics, error, discordError, url } = state.printers[id];
+  for (const [id, card] of cards) {
+    if (Object.hasOwn(state.printers, id)) continue;
+    card.remove();
+    cards.delete(id);
+  }
+  const printers = Object.entries(state.printers);
+  byId('no-printers').hidden = printers.length > 0;
+  for (const [id, printer] of printers) {
+    const card = cards.get(id) ?? addCard(id);
+    const { connection, report, phase, job, metrics, error, discordError, url, overlay } = printer;
     const set = (selector, value) => { card.querySelector(selector).textContent = value; };
-    set('h2', config?.printers[id]?.name ?? id.toUpperCase());
+    set('h2', printer.name);
     set('.connection', connection);
     set('.pill', phase);
     card.querySelector('.pill').classList.toggle('live', phase === 'On air');
@@ -128,7 +157,22 @@ function draw(state) {
     const watch = card.querySelector('.watch-link');
     watch.hidden = !job?.liveAt || !url;
     if (url) watch.href = url;
-    card.querySelector('.preview-button').disabled = state.streamCount > 0;
+    const host = overlay && new URL(overlay).hostname;
+    const hostOnly = signInOnHost && (['localhost', '[::1]'].includes(host) || /^127\./.test(host));
+    const base = '/api/overlay?printer=' + encodeURIComponent(id);
+    const openLink = card.querySelector('.overlay-link');
+    openLink.href = base + '&action=open';
+    openLink.hidden = !overlay || hostOnly;
+    const editorLink = card.querySelector('.configure-overlay-link');
+    editorLink.href = base + '&action=configure';
+    editorLink.hidden = !overlay || hostOnly;
+    const localOverlay = card.querySelector('.local-overlay');
+    localOverlay.hidden = !hostOnly;
+    localOverlay.disabled = state.streamCount > 0;
+    card.querySelector('.configure-overlay-on-pc').hidden = !hostOnly;
+    const previewButton = card.querySelector('.preview-button');
+    previewButton.hidden = !overlay || hostOnly;
+    previewButton.disabled = state.streamCount > 0;
   }
   list('recent', state.recent, 'Completed prints will appear here.', (row, job) => {
     row.append(document.createTextNode(`${job.printerName} · ${job.printName || '3D print'}`));
@@ -160,7 +204,7 @@ async function refresh() {
 async function preview(id) {
   const run = ++previewRun;
   const dialog = byId('preview');
-  byId('preview-title').textContent = `${config.printers[id].name} overlay preview`;
+  byId('preview-title').textContent = `${snapshot?.printers[id]?.name ?? 'Printer'} overlay preview`;
   byId('preview-status').textContent = 'Capturing the published scene…';
   byId('preview-image').hidden = true;
   dialog.showModal();
@@ -178,19 +222,23 @@ async function preview(id) {
 byId('show-overview').addEventListener('click', () => show('overview'));
 byId('show-settings').addEventListener('click', () => show('settings'));
 byId('configure').addEventListener('click', () => show('settings'));
+byId('add-printer').addEventListener('click', () => {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  addPrinterEditor(id).focus();
+});
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = event.submitter;
   button.disabled = true;
-  const input = { printers: {}, discordToken: fields.discordToken.value };
+  const input = { printers: {}, discordToken: fields.discordToken.value, revision: configRevision };
   for (const key of Object.keys(config).filter(key => key !== 'printers')) {
     const field = fields[key];
     input[key] = field.type === 'checkbox' ? field.checked :
       ['maxStreams', 'captureFps', 'bitrate'].includes(key) ? Number(field.value) : field.value;
   }
-  for (const id of printerIds) {
-    input.printers[id] = Object.fromEntries(Object.entries(printerFields[id]).map(([key, field]) =>
+  for (const [id, printer] of printerFields) {
+    input.printers[id] = Object.fromEntries(Object.entries(printer).map(([key, field]) =>
       [key, field.type === 'number' ? Number(field.value) : field.value]));
   }
   try {

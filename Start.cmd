@@ -20,5 +20,9 @@ if not exist "node_modules\mqtt\package.json" (
     exit /b 1
   )
 )
-node "%~dp0src\main.mjs" --open %*
-if errorlevel 1 pause
+if not "%~1"=="" (
+  node "%~dp0src\main.mjs" --open %*
+  if errorlevel 1 pause
+  exit /b
+)
+start "" "%~dp0BBStreamer.vbs"

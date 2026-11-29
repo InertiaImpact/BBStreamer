@@ -90,6 +90,7 @@ legend { margin-left: 17px; padding: 0 6px; color: #f3f7fa; font-size: 1.1rem; f
 .stack { display: grid; align-content: start; gap: 17px; }
 .wide { grid-column: 1 / -1; }
 .printer-form { display: grid; gap: 12px; }
+.printer-form-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .printer-form + .printer-form { margin-top: 5px; padding-top: 16px; border-top: 1px solid var(--line); }
 label { display: grid; align-content: start; gap: 5px; min-width: 0; color: #d4dfe8; font-size: .85rem; font-weight: 600; }
 input, select {

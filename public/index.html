@@ -28,6 +28,7 @@
         <button type="button" class="primary" id="configure">Configure streaming</button>
       </div>
       <div class="printer-grid" id="printer-grid"></div>
+      <p class="empty" id="no-printers" hidden>Add a printer in Settings to start monitoring.</p>
       <div class="overview-bottom">
         <section class="panel list-panel" aria-labelledby="recent-title">
           <h2 id="recent-title">Recent prints</h2>
@@ -46,7 +47,10 @@
         <div class="settings-grid">
           <fieldset class="panel">
             <legend>Printers</legend>
-            <div class="settings-content" id="printer-settings"></div>
+            <div class="settings-content">
+              <div id="printer-settings"></div>
+              <button type="button" id="add-printer">Add printer</button>
+            </div>
           </fieldset>
           <div class="stack">
             <fieldset class="panel">
@@ -125,21 +129,24 @@
       </div>
       <div class="card-actions">
         <button type="button" class="preview-button">Preview capture</button>
-        <a class="overlay-link" target="_blank" rel="noopener noreferrer">Open overlay</a>
+        <a class="overlay-link" target="_blank" rel="noopener noreferrer" hidden>Open overlay</a>
+        <button type="button" class="local-overlay" hidden>Open overlay</button>
+        <a class="configure-overlay-link" target="_blank" rel="noopener noreferrer" hidden>Configure overlay</a>
+        <button type="button" class="configure-overlay-on-pc" hidden>Configure overlay</button>
         <a class="watch-link" target="_blank" rel="noopener noreferrer" hidden>Watch on YouTube</a>
       </div>
     </article>
   </template>
   <template id="printer-form">
     <section class="printer-form">
-      <h3></h3>
+      <div class="printer-form-head"><h3></h3><button type="button" class="remove-printer">Remove</button></div>
       <div class="field-grid">
         <label>Display name<input data-field="name" maxlength="40"></label>
         <label>Printer IP or hostname<input data-field="host" maxlength="253" placeholder="192.168.1.50"></label>
         <label>Serial number<input data-field="serial" maxlength="40" autocomplete="off"></label>
         <label>LAN access code<input data-field="accessCode" type="password" maxlength="128" autocomplete="new-password"></label>
       </div>
-      <label>BambuBoard /live URL<input data-field="overlay" type="url" required></label>
+      <label>BambuBoard /live URL<input data-field="overlay" type="url" maxlength="512" placeholder="Optional for printer monitoring"></label>
       <details>
         <summary>MQTT connection options</summary>
         <div class="field-grid advanced">

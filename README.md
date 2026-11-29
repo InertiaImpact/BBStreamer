@@ -4,10 +4,19 @@ BBStreamer runs on Windows 11 and streams the published BambuBoard scene when yo
 
 ## Set up Windows
 
+The Windows desktop installer bundles the controller, native BambuBoard, browser, Node.js and FFmpeg. It does not need Docker or separate installations of those tools. Install and launch BBStreamer, then use its notification-area icon to reopen the dashboard or quit. Closing the window leaves it running. **Start with Windows** is an optional tray setting and is off unless enabled.
+
+On this PC, the existing H2C layout is copied from the source checkout into `%LOCALAPPDATA%\BBStreamer\overlay-runtime` on first launch. The original remains in `.runtime`. Keep your user data folder when backing up the application. The packaged native overlay currently manages the H2C instance; additional printers can use their own BambuBoard `/live` URLs.
+
+### Source setup
+
+For development without the desktop installer:
+
 1. Install [Node.js 24](https://nodejs.org/en/download), Chrome or Edge, and a [Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows) with H.264, AAC, and RTMPS. Put FFmpeg on PATH or enter the full executable path in **Settings → Video and performance**.
-2. Run [BambuBoard](https://github.com/t0nyz0/BambuBoard) in two instances and publish the layout for each printer. Give the instances separate ports and data directories. Open both published scenes in a browser and check that each shows the intended printer.
-3. Double-click [Start.cmd](Start.cmd). It installs the locked npm dependency on first launch and opens [the local dashboard](http://127.0.0.1:8085). From a terminal, you can also run `npm ci --ignore-scripts` followed by `npm start`.
-4. In **Settings**, enter each printer’s LAN address, serial number, access code, and published **/live** URL. Save settings, check the printer connection in **Overview**, and select **Preview capture**. Preview uses the same Chromium renderer as the stream and stays on this PC.
+2. Run one [BambuBoard](https://github.com/t0nyz0/BambuBoard) instance per printer you want to stream, with separate ports and data directories. Publish a layout for each instance.
+3. Double-click [Start.cmd](Start.cmd). It installs the locked npm dependency on first launch, starts BBStreamer in the Windows notification area, and opens [the local dashboard](http://127.0.0.1:8085). Double-click the tray icon to reopen the dashboard.
+4. In **Settings → Printers**, use **Add printer** or **Remove**, then **Save settings**. Enter the printer’s LAN address, serial number, and access code for monitoring. Add its published **/live** URL for streaming. Compatible printers report their print state over local Bambu MQTT.
+5. In **Overview**, use **Configure overlay** to open the printer’s BambuBoard Layout editor, and **Open overlay** to see its published scene. For a BambuBoard that listens only on this PC, the LAN dashboard opens the editor on the PC and shows the capture preview on the device you are using.
 
 ### Running two stock BambuBoard instances
 
@@ -41,17 +50,11 @@ Printer access codes, the OAuth client and refresh token, and the Discord bot to
 
 ### Open the dashboard on your network
 
-Start BBStreamer with `Start.cmd --lan-address 192.168.1.50`, replacing the address with your PC’s private IPv4 address. Open that address on port 8085 from a device on the same subnet. Devices on that subnet have full dashboard access over HTTP, including settings. Connecting YouTube opens Google sign-in in the PC’s browser. BBStreamer remembers the address after a successful launch. Use `Start.cmd --lan-address off` to switch back to PC-only access. Close an existing BBStreamer process before starting with a different address.
+The dashboard can be opened from a device on the same subnet when a LAN address is configured. Devices on that subnet have full dashboard access over HTTP, including settings. Connecting YouTube opens Google sign-in in the PC’s browser.
 
 ## Start at Windows sign-in
 
-After setting up and testing BBStreamer, run this from the checkout in PowerShell:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Register-Logon.ps1
-```
-
-The task runs under your signed-in account, keeps its window hidden, and can retry after a controller failure. The script registers the task for the next sign-in. To start it immediately, close the foreground controller with Ctrl+C, then run `Start-ScheduledTask -TaskName BBStreamer`. To stop or remove it, use Task Scheduler. For a different dashboard port, pass `-Port` to the registration script and use the same number with `Start.cmd --port`.
+Right-click the BBStreamer icon in the Windows notification area and select **Start with Windows**. Select it again to turn that option off. The setting is off until you enable it. Use **Quit BBStreamer** in the same menu to close the controller and its managed overlay.
 
 ## Capture and recovery behavior
 

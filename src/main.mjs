@@ -5,12 +5,13 @@ import { createWriteStream, existsSync, renameSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { InputError, parseConfig, printerIds } from './config.mjs';
+import { InputError, parseConfig } from './config.mjs';
 import { Controller } from './controller.mjs';
 import { Discord, GoogleLogin, ServiceError, YouTube, oauthClient } from './integrations.mjs';
 import { lanBinding } from './lan.mjs';
 import { lowerPriority, trustBundle } from './media.mjs';
 import { Store } from './store.mjs';
+import { NativeBoard } from './native-board.mjs';
 
 const argument = name => {
   const index = process.argv.indexOf(name);
@@ -23,12 +24,32 @@ function openBrowser(url) {
   opener.unref();
 }
 
+function overlayAddress(printers, id, action) {
+  if (typeof id !== 'string' || !Object.hasOwn(printers, id)) throw new InputError('This printer is no longer in Settings.');
+  const overlay = printers[id].overlay;
+  if (!overlay) throw new InputError('Enter the printer’s BambuBoard /live URL in Settings.');
+  return new URL(action === 'configure' ? '/scene-editor' : overlay, overlay);
+}
+
+async function checkOverlay(address) {
+  let response;
+  try {
+    response = await fetch(address, { redirect: 'manual', signal: AbortSignal.timeout(4000) });
+    await response.body?.cancel();
+  } catch {
+    throw new InputError(`BambuBoard is unreachable at ${address.origin}. Start its BambuBoard instance and try again.`);
+  }
+  if (response.status >= 400) throw new InputError(`BambuBoard returned HTTP ${response.status} for ${address.pathname}. Check its setup and try again.`);
+}
+
+const isLoopback = address => ['localhost', '[::1]'].includes(address.hostname) || /^127\./.test(address.hostname);
+
 async function readBody(request) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 32 * 1024) throw new InputError('The settings request is too large.');
+    if (size > 256 * 1024) throw new InputError('The settings request is too large.');
     chunks.push(chunk);
   }
   let body;
@@ -55,7 +76,7 @@ async function main() {
   }
   const log = createWriteStream(logFile, { flags: 'a' });
   log.on('error', () => console.error('BBStreamer could not write its local log.'));
-  let controller, server, lanServer;
+  let controller, server, lanServer, nativeBoard, close;
   try {
     const caFile = await trustBundle(directory);
     const login = new GoogleLogin(store);
@@ -67,7 +88,10 @@ async function main() {
       statusLog(message);
       if (!log.destroyed) log.write(`${new Date().toISOString()} ${message.replace(/[\r\n]/g, ' ')}\n`);
     };
+    nativeBoard = new NativeBoard(controller.log);
+    await nativeBoard.start();
     const csrf = randomBytes(32).toString('base64url');
+    let configRevision = 0;
     const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
     const assets = new Map(await Promise.all([
       ['/', 'index.html', 'text/html; charset=utf-8'],
@@ -108,7 +132,7 @@ async function main() {
           return;
         }
         if (request.method === 'GET' && path === '/oauth/callback') {
-          if (binding) {
+          if (binding || process.env.BBSTREAMER_EXTERNAL_AUTH === '1') {
             send(403, { error: 'Finish Google sign-in in the browser on the BBStreamer PC.' });
             return;
           }
@@ -129,12 +153,21 @@ async function main() {
         }
         if (request.method === 'GET' && path === '/api/config') {
           send(200, {
-            config: controller.config, csrf, signInOnHost: Boolean(binding),
+            application: 'BBStreamer', config: controller.config, csrf, signInOnHost: Boolean(binding), revision: configRevision,
             saved: {
-              printers: Object.fromEntries(printerIds.map(id => [id, Boolean(store.credentials.printers?.[id])])),
+              printers: Object.fromEntries(Object.keys(controller.config.printers).map(id => [id, Boolean(store.credentials.printers?.[id])])),
               discord: Boolean(store.credentials.discordToken), google: Boolean(store.credentials.google),
             },
           });
+          return;
+        }
+        if (request.method === 'GET' && path === '/api/overlay') {
+          const address = overlayAddress(controller.config.printers, url.searchParams.get('printer'), url.searchParams.get('action'));
+          if (binding && isLoopback(address)) {
+            throw new InputError('Use Preview capture from this device or open the overlay on the BBStreamer PC.');
+          }
+          await checkOverlay(address);
+          response.writeHead(303, { Location: address.href }).end();
           return;
         }
         if (request.method !== 'POST' || !path.startsWith('/api/')) {
@@ -147,9 +180,17 @@ async function main() {
           return;
         }
         const body = await readBody(request);
+        if (path === '/api/shutdown' && !binding) {
+          send(200, { ok: true });
+          setImmediate(() => { void close(); });
+          return;
+        }
         if (path === '/api/config') {
+          if (body.revision !== undefined && body.revision !== configRevision) {
+            throw new InputError('Settings changed in another window. Reload this page and try again.');
+          }
           const previous = controller.config;
-          const { config, secrets } = parseConfig(body, store.credentials);
+          const { config, secrets } = parseConfig({ ...previous, ...body }, store.credentials);
           if (config.automatic && !secrets.google) throw new InputError('Connect YouTube before enabling automatic streaming.');
           if (config.discordChannel && !secrets.discordToken) throw new InputError('Enter a bot token for the Discord channel.');
           if (config.youtubePlaylistId && secrets.google &&
@@ -164,6 +205,7 @@ async function main() {
           }
           store.saveSettings(config, secrets);
           controller.applyConfig(config);
+          configRevision++;
           controller.log('Settings saved');
           send(200, { ok: true });
           return;
@@ -187,7 +229,14 @@ async function main() {
           send(200, await discord.check(channel, token));
           return;
         }
-        if (path === '/api/preview' && printerIds.includes(body.printer)) {
+        if (path === '/api/overlay/configure-on-pc') {
+          const address = overlayAddress(controller.config.printers, body.printer, 'configure');
+          await checkOverlay(address);
+          openBrowser(address.href);
+          send(200, { openedOnHost: true });
+          return;
+        }
+        if (path === '/api/preview' && typeof body.printer === 'string' && Object.hasOwn(controller.config.printers, body.printer)) {
           const { image, camera, toolpath } = await controller.preview(body.printer);
           send(200, { image: image.toString('base64'), camera, toolpath });
           return;
@@ -229,12 +278,13 @@ async function main() {
     console.log(`BBStreamer is ready at ${origin}`);
     if (process.argv.includes('--open')) openBrowser(origin);
     let closing = false;
-    const close = async () => {
+    close = async () => {
       if (closing) return;
       closing = true;
       server.close();
       lanServer?.close();
       await controller.close();
+      await nativeBoard.close();
       server.closeAllConnections();
       lanServer?.closeAllConnections();
       store.close();
@@ -246,6 +296,7 @@ async function main() {
     server?.close();
     lanServer?.close();
     await controller?.close();
+    await nativeBoard?.close();
     store.close();
     log.end();
     throw error;

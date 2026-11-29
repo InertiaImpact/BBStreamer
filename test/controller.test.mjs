@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readConfig } from '../src/config.mjs';
+import { parseConfig, readConfig } from '../src/config.mjs';
 import { Controller } from '../src/controller.mjs';
 import { ServiceError } from '../src/integrations.mjs';
 import { PrintReports } from '../src/printer.mjs';
@@ -108,6 +108,44 @@ function fixture(t, { maxStreams = 2, automatic = true, youtubePlaylistId = '' }
     live(id) { remotes.get(store.active(id).id).status.lifeCycleStatus = 'live'; },
   };
 }
+
+test('printer settings keep existing IDs and codes, accept new printers, and allow an empty list', () => {
+  const extraId = '0123456789abcdef0123456789abcdef';
+  const h2c = { host: '10.0.0.4', serial: 'H2C1', overlay: 'http://127.0.0.1:8081/live' };
+  const extra = { name: 'P1S', host: '10.0.0.5', serial: 'P1S1', accessCode: 'new-code' };
+  const credentials = { printers: { h2c: 'saved-code', x1c: 'old-code' } };
+  const { config, secrets } = parseConfig({ printers: { h2c, [extraId]: extra } }, credentials);
+  assert.deepEqual(Object.keys(config.printers), ['h2c', extraId]);
+  assert.equal(config.printers.h2c.overlay, h2c.overlay);
+  assert.equal(config.printers[extraId].overlay, '');
+  assert.equal(config.printers[extraId].accessCode, undefined);
+  assert.deepEqual(secrets.printers, { h2c: 'saved-code', [extraId]: 'new-code' });
+  assert.deepEqual(readConfig({ printers: {} }).printers, {});
+  assert.throws(() => parseConfig({ printers: { h2c, [extraId]: { ...extra, serial: 'h2c1' } } }, credentials), /different printer serial/);
+});
+
+test('removing a printer ends its stream and keeps the other printer connected', async t => {
+  const f = fixture(t);
+  f.report('x1c', { gcode_state: 'RUNNING', subtask_id: '123', subtask_name: 'Fixture' });
+  f.report('h2c', { gcode_state: 'IDLE' });
+  await f.step();
+  f.live('x1c');
+  await f.step();
+  await f.step();
+  const print = f.store.active('x1c');
+  const prior = f.controller.config;
+  const { config, secrets } = parseConfig({ ...prior, printers: { h2c: prior.printers.h2c } }, f.store.credentials);
+  f.store.saveSettings(config, secrets);
+  f.controller.applyConfig(config);
+  await f.step();
+  await f.step();
+  assert.equal(f.counts.completed, 1);
+  assert.equal(f.store.job(print.id).outcome, 'Printer removed');
+  assert.equal(f.store.job(print.id).settled, true);
+  assert.equal(f.store.credentials.printers.x1c, undefined);
+  assert.deepEqual(Object.keys(f.controller.snapshot().printers), ['h2c']);
+  assert.equal(f.controller.snapshot().printers.h2c.connection, 'Connected');
+});
 
 test('partial MQTT reports preserve job data and ignore command acknowledgments', () => {
   const reports = new PrintReports();
