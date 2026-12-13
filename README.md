@@ -1,5 +1,7 @@
 # BBStreamer
 
+For a fresh Debian 13 LXC, see the [one-command Proxmox installer](linux/README.md).
+
 BBStreamer runs on Windows 11 and streams the published BambuBoard scene when your X1C or H2C starts printing. Its local dashboard shows printer state, capture health, and recent broadcasts. Each streamed print gets a new YouTube watch link. The Discord bot posts once YouTube confirms the broadcast and edits that same message as the print progresses or ends.
 
 Use the dashboard's streaming controls to manage automation. **Pause** keeps existing live broadcasts going while new prints are tracked in the queue. **Resume** starts queued prints that are still running; prints that finished while paused receive a completed-print Discord update without a video. **Cancel** removes an individual queued print. **Stop** ends active broadcasts and cancels queued prints; the current physical prints continue to be monitored but will not be streamed after restarting automation. Paused and stopped states and the activity log persist across app restarts.

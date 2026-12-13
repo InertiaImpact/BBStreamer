@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { createWriteStream, existsSync, renameSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -274,7 +275,11 @@ async function main() {
     await listen(server, '127.0.0.1');
     lowerPriority(process.pid);
     controller.start();
-    const lanAddress = lanOption ?? store.get('lanAddress');
+    const lanInterface = linux && process.env.BBSTREAMER_LAN_INTERFACE;
+    const interfaceAddress = lanInterface
+      ? networkInterfaces()[lanInterface]?.find(entry => entry.family === 'IPv4')?.address
+      : undefined;
+    const lanAddress = lanOption ?? (lanInterface ? interfaceAddress : store.get('lanAddress'));
     if (lanAddress === 'off') store.set('lanAddress', null);
     else if (lanAddress) {
       try {

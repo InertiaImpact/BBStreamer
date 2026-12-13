@@ -1,25 +1,25 @@
-# BBStreamer headless controller
+# BBStreamer on Proxmox VE
 
-This branch starts the Linux controller in an existing Debian LXC. Provisioning the container, BambuBoard and GPU access is still manual. Use an isolated test printer or disable the Windows controller before enabling automation on the same printer.
+Run this command once in the **Proxmox node’s root shell**. It downloads the project’s own installer from the development branch. Review the [host script](../ct/bbstreamer.sh) and [guest script](../install/bbstreamer-install.sh) before running.
 
-Install Node.js 24, npm, FFmpeg and Chromium in the guest. Place the repository in `/opt/bbstreamer` and run `npm ci --omit=dev` there. For a fresh installation, run these commands as root in the guest.
-
-```sh
-cd /opt/bbstreamer
-useradd --system --user-group --home-dir /var/lib/bbstreamer --shell /usr/sbin/nologin bbstreamer
-install -d -m 0700 /etc/bbstreamer
-(umask 077 && set -C && head -c 32 /dev/urandom > /etc/bbstreamer/vault.key)
-install -m 0644 linux/bbstreamer.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl start bbstreamer
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/ct/bbstreamer.sh)"
 ```
 
-Back up the key separately from the SQLite database in `/var/lib/bbstreamer`. Reuse the original key on upgrades. Linux uses a fresh vault, so enter printer and bot credentials and authorize YouTube again.
+Press **Enter** for defaults or **c** to customize. The host needs amd64, a current Debian 13 template catalog, template and container storage, and a bridge with DHCP, DNS and internet access. The guest must be able to reach your printer.
 
-Forward the dashboard from your workstation. Replace `user@guest` with your SSH login. The second forward assumes BambuBoard listens on the guest's loopback port 8081.
+- Defaults create an unprivileged LXC named `bbstreamer` with the next free ID, 4 cores, 4096 MiB RAM, a 20 GiB disk, and DHCP on `vmbr0`. Nesting allows Chromium to use its sandbox.
+- Customize to select storage, bridge, resources, a render device such as `/dev/dri/renderD128`, or LAN dashboard access. Device mapping requires Proxmox support for `dev0`. FFmpeg probes encoders and can fall back to software. NVIDIA driver setup is manual.
+- The installer verifies the dashboard, BambuBoard, Chromium and an H.264 encoder before enabling container startup at host boot. On failure, inspect the retained CT with `pct enter ID` and `journalctl -u bbstreamer`. Re-running the host command provisions a new CT.
+- The default dashboard is loopback-only. The optional LAN dashboard allows anyone on the guest’s private IPv4 subnet to control the app without login. Use the SSH tunnel for credentials, Google sign-in, and BambuBoard setup.
 
-```sh
-ssh -N -L 8085:127.0.0.1:8085 -L 8081:127.0.0.1:8081 user@guest
-```
+## First connection
 
-Open [the dashboard](http://127.0.0.1:8085) through the tunnel for Google sign-in. Configure a published BambuBoard `/live` URL accessible from the guest. Check preview and encoding before enabling automatic streaming. To start the service on guest boot, run `systemctl enable bbstreamer`.
+1. Save the generated tunnel password and SSH fingerprint printed by the installer. Use the printed SSH command on your workstation and keep it open. The tunnel account can only forward to the two local web ports. To reset its password from Proxmox, run `pct exec ID -- passwd bbtunnel`.
+2. Use a workstation with ports 8081 and 8085 free. If the Windows app is running there, quit it after the current print, or use another computer. Keep only one controller streaming a given printer.
+3. Complete [BambuBoard setup](http://127.0.0.1:8081/setup) and publish a layout. The [dashboard](http://127.0.0.1:8085) uses `http://127.0.0.1:8081/live` for the H2C. Configure the printer, reconnect YouTube and Discord, and test a preview before enabling automation.
+4. Back up `/var/lib/bbstreamer` and securely retain `/etc/bbstreamer/vault.key`. The Linux controller uses its own vault. Windows DPAPI credentials and existing scenes are not copied by this installer.
+
+## Validation
+
+The development branch has been tested with a simulated Proxmox CLI and a Linux controller running under Ubuntu WSL. Real LXC provisioning, hardware passthrough, and YouTube delivery from Proxmox still need host testing.

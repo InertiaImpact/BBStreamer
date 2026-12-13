@@ -13,6 +13,11 @@ StateDirectoryMode=0700
 UMask=0077
 LoadCredential=vault.key:/etc/bbstreamer/vault.key
 Environment=BBSTREAMER_RUNTIME_DIR=/var/lib/bbstreamer/overlay-runtime
+Environment=FFMPEG_BIN=/usr/bin/ffmpeg
+Environment=BBSTREAMER_BROWSER_BIN=/usr/bin/chromium
+Environment=PATH=/opt/bbstreamer/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/var/lib/bbstreamer
+EnvironmentFile=-/etc/bbstreamer/settings
 ExecStart=/usr/bin/env node /opt/bbstreamer/src/main.mjs
 Restart=on-failure
 RestartSec=5

@@ -29,7 +29,9 @@ export class NativeBoard {
     this.folder = process.env.BBSTREAMER_BOARD_DIR || resolve(runtime, 'bambuboard');
     this.data = resolve(runtime, 'h2c');
     await access(join(this.folder, 'src', 'server.js'));
-    await access(join(this.data, 'active-scene.json'));
+    // A fresh Linux install needs BambuBoard's setup wizard before its first scene.
+    if (process.platform === 'win32') await access(join(this.data, 'active-scene.json'));
+    else await mkdir(this.data, { recursive: true });
     const widgets = join(project, 'widgets');
     try {
       await access(widgets);
