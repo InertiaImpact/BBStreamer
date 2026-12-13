@@ -16,6 +16,12 @@ The Windows desktop installer bundles the controller, native BambuBoard, browser
 
 On this PC, the existing H2C layout is copied from the source checkout into `%LOCALAPPDATA%\BBStreamer\overlay-runtime` on first launch. The original remains in `.runtime`. Keep your user data folder when backing up the application. The packaged native overlay currently manages the H2C instance; additional printers can use their own BambuBoard `/live` URLs.
 
+### Back up or move your overlay
+
+In **Settings → BambuBoard backup and restore**, choose **Overlay appearance** to download the published layout and saved editable scenes. Choose **Appearance and printer settings** to include BambuBoard's printer configuration and access code. Full backups are available only from the local dashboard on the BBStreamer host. Keep that file private.
+
+To move the Windows overlay to Proxmox, download an **Overlay appearance** backup from the Windows app, then open the Proxmox dashboard's **Settings → BambuBoard backup and restore** and restore the downloaded JSON file. This also works when the Proxmox BambuBoard has no published scene yet. Complete BambuBoard printer setup in the container separately. A full backup can be restored through its SSH tunnel if you also want to transfer BambuBoard's printer configuration. These files do not include BBStreamer's YouTube or Discord credentials or print history.
+
 ### Source setup
 
 For development without the desktop installer:

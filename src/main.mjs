@@ -12,6 +12,7 @@ import { lanBinding } from './lan.mjs';
 import { lowerPriority, trustBundle } from './media.mjs';
 import { Store } from './store.mjs';
 import { NativeBoard } from './native-board.mjs';
+import { exportBoardBackup, restoreBoardBackup } from './board-backup.mjs';
 
 const argument = name => {
   const index = process.argv.indexOf(name);
@@ -44,12 +45,12 @@ async function checkOverlay(address) {
 
 const isLoopback = address => ['localhost', '[::1]'].includes(address.hostname) || /^127\./.test(address.hostname);
 
-async function readBody(request) {
+async function readBody(request, limit = 256 * 1024) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 256 * 1024) throw new InputError('The settings request is too large.');
+    if (size > limit) throw new InputError('The settings request is too large.');
     chunks.push(chunk);
   }
   let body;
@@ -179,7 +180,23 @@ async function main() {
           send(403, { error: 'Reload the local page and try again.' });
           return;
         }
-        const body = await readBody(request);
+        const body = await readBody(request, path === '/api/board/restore' ? 5 * 1024 * 1024 : undefined);
+        if (path === '/api/board/backup') {
+          if (!nativeBoard.data) throw new InputError('Set up the bundled BambuBoard before making a backup.');
+          if (body.scope === 'full' && binding) throw new InputError('Use the local dashboard for a backup containing printer credentials.');
+          send(200, { backup: await exportBoardBackup(nativeBoard.data, body.scope) });
+          return;
+        }
+        if (path === '/api/board/restore') {
+          if (!nativeBoard.data) throw new InputError('Set up the bundled BambuBoard before restoring a backup.');
+          if (body.backup?.scope === 'full' && binding) throw new InputError('Use the local dashboard to restore printer credentials.');
+          if (controller.snapshot().streamCount) throw new InputError('Wait until active streams finish before restoring BambuBoard.');
+          const result = await restoreBoardBackup(nativeBoard.data, body.backup);
+          if (result.scope === 'full') await nativeBoard.restart();
+          controller.log(`BambuBoard ${result.scope} restored · ${result.scenes} saved scenes`);
+          send(200, { ok: true, ...result });
+          return;
+        }
         if (path === '/api/automation') {
           controller.setAutomation(body.mode);
           send(200, { ok: true });

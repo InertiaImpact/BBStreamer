@@ -97,12 +97,25 @@ export class NativeBoard {
     this.child = child;
     child.on('error', () => this.log('Native overlay could not start.'));
     child.once('exit', () => {
-      if (this.child === child) this.child = null;
+      if (this.child !== child) return;
+      this.child = null;
       if (!this.stopped) {
         this.log('Native overlay stopped. Retrying.');
         this.timer = setTimeout(() => { void this.launch(); }, 5000);
       }
     });
+  }
+
+  async restart() {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    const child = this.child;
+    if (child && child.exitCode === null) {
+      this.child = null;
+      child.kill();
+      await Promise.race([new Promise(resolve => child.once('exit', resolve)), sleep(3000)]);
+    }
+    await this.launch();
   }
 
   async close() {
