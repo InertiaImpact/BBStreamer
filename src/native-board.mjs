@@ -47,6 +47,36 @@ export class NativeBoard {
     this.previewTimer.unref();
   }
 
+  async syncPrinter(printers, credentials) {
+    if (!this.port) return;
+    const matches = Object.entries(printers).filter(([, printer]) => {
+      try {
+        const url = new URL(printer.overlay);
+        return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) && Number(url.port) === this.port;
+      } catch { return false; }
+    });
+    if (matches.length !== 1) return;
+    const [id, printer] = matches[0];
+    const accessCode = credentials.printers?.[id];
+    if (!printer.host || !printer.serial || !accessCode) return;
+    const base = `http://127.0.0.1:${this.port}`;
+    const [settingsResponse, secretResponse] = await Promise.all([
+      fetch(`${base}/api/settings`, { signal: AbortSignal.timeout(4000) }),
+      fetch(`${base}/api/printer-credentials`, { signal: AbortSignal.timeout(4000) }),
+    ]);
+    if (!settingsResponse.ok || !secretResponse.ok) throw new Error('BambuBoard settings are unavailable.');
+    const settings = await settingsResponse.json();
+    const saved = await secretResponse.json();
+    const desired = { name: printer.name, url: printer.host, port: String(printer.port), serialNumber: printer.serial, accessCode };
+    if (Object.entries(desired).every(([key, value]) => (key === 'accessCode' ? saved.accessCode : settings.printer?.[key]) === value)) return;
+    const response = await fetch(`${base}/api/settings`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ printer: desired }), signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error('BambuBoard could not save the printer settings.');
+    this.log(`BambuBoard printer settings synchronized · ${printer.name}`);
+  }
+
   async checkPreview() {
     if (this.stopped || this.checkingPreview || this.previewWorker) return;
     this.checkingPreview = true;

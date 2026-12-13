@@ -99,6 +99,13 @@ async function main() {
     };
     nativeBoard = new NativeBoard(controller.log);
     await nativeBoard.start();
+    const syncBoardPrinter = async () => {
+      try { await nativeBoard.syncPrinter(controller.config.printers, store.credentials); }
+      catch { controller.log('BambuBoard printer settings could not be synchronized. Save Settings to retry.'); }
+    };
+    // The managed server starts asynchronously; retry once it has had time to listen.
+    const boardSyncTimer = setTimeout(() => { void syncBoardPrinter(); }, 5000);
+    boardSyncTimer.unref();
     const csrf = randomBytes(32).toString('base64url');
     let configRevision = 0;
     const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -243,6 +250,7 @@ async function main() {
           }
           store.saveSettings(config, secrets);
           controller.applyConfig(config);
+          await syncBoardPrinter();
           configRevision++;
           controller.log('Settings saved');
           send(200, { ok: true });
@@ -314,9 +322,13 @@ async function main() {
                 (req.headers.origin && req.headers.origin !== boardOrigin)) {
               res.writeHead(403).end('Forbidden'); return;
             }
+            if (new URL(req.url, boardOrigin).pathname === '/api/printer-credentials') {
+              res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"accessCode":""}'); return;
+            }
             const headers = { ...req.headers, host: `127.0.0.1:${nativeBoard.port}` };
             if (headers.origin) headers.origin = `http://127.0.0.1:${nativeBoard.port}`;
-            const upstream = httpRequest({ hostname: '127.0.0.1', port: nativeBoard.port, path: req.url, method: req.method, headers }, reply => {
+            const upstreamPath = req.url === '/settings' && req.method === 'GET' ? '/api/settings' : req.url;
+            const upstream = httpRequest({ hostname: '127.0.0.1', port: nativeBoard.port, path: upstreamPath, method: req.method, headers }, reply => {
               const out = { ...reply.headers };
               if (out.location) out.location = out.location.replace(`http://127.0.0.1:${nativeBoard.port}`, boardOrigin);
               if (out['access-control-allow-origin']) out['access-control-allow-origin'] = boardOrigin;
