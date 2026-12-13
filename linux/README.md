@@ -25,6 +25,16 @@ For a fixed address, enter an unused IP with its prefix, for example `192.168.1.
 - The installer verifies the dashboard, BambuBoard, Chromium and an H.264 encoder before applying the selected boot policy. On failure, inspect the retained CT with `pct enter ID` and `journalctl -u bbstreamer`. Re-running the host command provisions a new CT.
 - The default dashboard is loopback-only. The optional LAN dashboard allows anyone on the guest’s private IPv4 subnet to control the app without login. Use the SSH tunnel for credentials, Google sign-in, and BambuBoard setup.
 
+## Resume after a failed health check
+
+If the service was installed and the Chromium or HTTP checks failed, run this in the Proxmox host shell with your existing CT ID in place of 151.
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/ct/bbstreamer.sh)" -- --resume 151
+```
+
+This rechecks the running guest and finishes tunnel setup. It preserves the vault, container resources and current boot policy. If you selected automatic startup during the interrupted install, enable it after recovery with `pct set 151 --onboot 1`.
+
 ## First connection
 
 1. Save the generated tunnel password and SSH fingerprint printed by the installer. Use the printed SSH command on your workstation and keep it open. The tunnel account can only forward to the two local web ports. To reset its password from Proxmox, run `pct exec ID -- passwd bbtunnel`.

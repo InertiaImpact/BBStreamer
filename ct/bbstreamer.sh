@@ -7,6 +7,28 @@ for tool in pct pveam pvesm pvesh curl; do
 done
 [[ $EUID == 0 && $(uname -m) == x86_64 ]] || fail "Use a root shell on an amd64 Proxmox node."
 
+guest() { pct exec "$id" -- "$@"; }
+show_access() {
+  echo "BBStreamer CT $id is ready. From your computer, run:"
+  echo "ssh -N -L 8085:127.0.0.1:8085 -L 8081:127.0.0.1:8081 bbtunnel@$ip"
+  echo "BambuBoard: http://127.0.0.1:8081/setup   Dashboard: http://127.0.0.1:8085"
+  if [[ $lan == yes ]]; then echo "LAN dashboard: http://$ip:8085"; fi
+}
+if [[ $# -gt 0 ]]; then
+  [[ $# == 2 && $1 == --resume && $2 =~ ^[1-9][0-9]{2,8}$ ]] || fail "Usage: --resume CT_ID"
+  id=$2
+  guest test -f /opt/bbstreamer/src/main.mjs || fail "Expected a running BBStreamer CT."
+  ip=$(guest ip -4 -o address show dev eth0 scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')
+  [[ -n $ip ]] || fail "CT $id has no IPv4 on eth0."
+  lan=no
+  if guest grep -qxs 'BBSTREAMER_LAN_INTERFACE=eth0' /etc/bbstreamer/settings; then lan=yes; fi
+  finish=$(curl -fsSL --retry 3 https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/install/finish.sh)
+  [[ -n $finish ]] || fail "Missing setup helper."
+  guest bash -c "$finish"
+  show_access
+  exit 0
+fi
+
 storage_list() {
   pvesm status --content "$1" | awk '$3 == "active" {print $1}'
 }
@@ -204,13 +226,12 @@ fi
 pct create "$id" "$volume" --hostname "$hostname" --unprivileged 1 --features nesting=1 \
   --cores "$cores" --memory "$memory" --swap "$swap" --rootfs "$storage:$disk" \
   --net0 "$net" "${options[@]}" --onboot 0
-trap 'echo "Setup interrupted. CT $id retained for inspection. Use pct enter $id." >&2' ERR
+trap 'echo "Setup interrupted. Inspect CT $id with pct enter $id. For failed health checks use --resume $id." >&2' ERR
 if [[ $gpu != none ]]; then
   # Guest video group on Debian.
   pct set "$id" --dev0 "path=$gpu,gid=44,mode=0660"
 fi
 pct start "$id"
-guest() { pct exec "$id" -- "$@"; }
 ip=
 for attempt in {1..60}; do
   ip=$(guest ip -4 -o address show dev eth0 scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}') || true
@@ -226,7 +247,4 @@ guest mkdir /root/bbstreamer-source
 guest tar -xzf /root/bbstreamer.tar.gz --strip-components=1 -C /root/bbstreamer-source
 guest bash /root/bbstreamer-source/install/bbstreamer-install.sh "$lan"
 if [[ $onboot == yes ]]; then pct set "$id" --onboot 1; fi
-echo "BBStreamer CT $id is ready. From your computer, run:"
-echo "ssh -N -L 8085:127.0.0.1:8085 -L 8081:127.0.0.1:8081 bbtunnel@$ip"
-echo "BambuBoard: http://127.0.0.1:8081/setup   Dashboard: http://127.0.0.1:8085"
-if [[ $lan == yes ]]; then echo "LAN dashboard: http://$ip:8085"; fi
+show_access

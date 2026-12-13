@@ -58,48 +58,4 @@ chown -R bbstreamer:bbstreamer "$board"
 install -m 0644 "$source_dir/linux/bbstreamer.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now bbstreamer
-check_url() {
-  if ! curl -fsS --max-time 4 --retry 15 --retry-delay 2 --retry-connrefused "$1" >/dev/null; then
-    echo "Check journalctl -u bbstreamer inside this guest." >&2
-    return 1
-  fi
-}
-check_url http://127.0.0.1:8085/api/state
-check_url http://127.0.0.1:8081/api/status
-check_url http://127.0.0.1:8081/widgets/semi-transparent.css
-runuser -u bbstreamer -- "$app/node/bin/node" --input-type=module <<'JS'
-import { Encoders } from './src/media.mjs';
-import { streamProfile } from './src/config.mjs';
-const config = { resolution: '720p', bitrate: 4000, captureFps: 12, encoder: 'auto' };
-console.log('Verified FFmpeg encoder:', await new Encoders().choose(config, streamProfile(config)));
-JS
-if ! runuser -u bbstreamer -- timeout 35 chromium --headless --no-first-run +    --disable-background-networking --dump-dom http://127.0.0.1:8081/setup +    2>/var/lib/bbstreamer/chromium-check.log | grep -i '<body' >/dev/null; then
-  echo "Chromium startup failed. Inspect /var/lib/bbstreamer/chromium-check.log in the guest." >&2
-  exit 1
-fi
-if [[ $lan == yes ]]; then
-  ip=$(ip -4 -o address show dev eth0 scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')
-  check_url "http://$ip:8085/api/state"
-fi
-
-# A dedicated forwarding account keeps the editor and OAuth callback on loopback.
-useradd --create-home --shell /usr/sbin/nologin bbtunnel
-password=$(openssl rand -hex 16)
-printf 'bbtunnel:%s\n' "$password" | chpasswd
-cat >> /etc/ssh/sshd_config <<'EOF'
-
-Match User bbtunnel
-    PasswordAuthentication yes
-    AllowTcpForwarding local
-    PermitOpen 127.0.0.1:8081 127.0.0.1:8085
-    AllowStreamLocalForwarding no
-    AllowAgentForwarding no
-    X11Forwarding no
-    PermitTTY no
-    MaxSessions 0
-EOF
-systemctl enable --now ssh
-sshd -t
-systemctl reload ssh
-echo "Tunnel account bbtunnel password (save now): $password"
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+exec bash "$source_dir/install/finish.sh"
