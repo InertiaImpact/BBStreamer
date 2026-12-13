@@ -24,54 +24,172 @@ cache=$(choose_storage "$templates" local)
 bridge=vmbr0
 cores=4
 memory=4096
+swap=512
 disk=20
 hostname=bbstreamer
+timezone=host
+onboot=yes
 lan=no
 gpu=none
+address=dhcp
+gateway=none
+dns=auto
+domain=auto
+vlan=none
+mtu=auto
+mac=auto
+firewall=no
 devices=()
 for device in /dev/dri/renderD*; do
   [[ -c $device ]] && devices+=("$device")
 done
-printf 'New unprivileged Debian 13 LXC %s | %s | %s | DHCP | %s cores | %s MiB | %s GiB\n' \
-  "$id" "$storage" "$bridge" "$cores" "$memory" "$disk"
-echo "Template cache: $cache. Dashboard via SSH tunnel. Software encoding by default."
-echo "Available render devices: ${devices[*]:-none}"
-read -rp "Use defaults [Y], customize [c], or cancel [n]? " answer </dev/tty
-ask() {
-  local value
-  read -rp "$2 [${!1}]: " value </dev/tty
-  if [[ -n $value ]]; then printf -v "$1" '%s' "$value"; fi
-}
-case ${answer,,} in
-  ''|y|yes) ;;
-  c|customize)
-    ask id "Unused CT ID"
-    ask hostname "Hostname"
-    ask storage "Container storage ($(echo "$roots" | xargs))"
-    ask cache "Template storage ($(echo "$templates" | xargs))"
-    ask bridge "DHCP bridge"
-    ask cores "CPU cores"
-    ask memory "RAM in MiB"
-    ask disk "Disk in GiB"
-    ask gpu "Optional render device path"
-    ask lan "Allow unauthenticated dashboard access from the private subnet (yes/no)"
-    read -rp "Create CT $id using these settings? [y/N] " confirm </dev/tty
-    [[ ${confirm,,} == y ]] || exit 0
-    ;;
-  *) exit 0 ;;
-esac
-[[ $id =~ ^[1-9][0-9]{2,8}$ && $hostname =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] || fail "Invalid CT ID or hostname."
-[[ $bridge =~ ^[a-zA-Z0-9_.-]+$ && -d /sys/class/net/$bridge ]] || fail "Unknown bridge."
-[[ $lan == yes || $lan == no ]] || fail "Choose yes or no for LAN access."
-for value in "$cores" "$memory" "$disk"; do
-  [[ $value =~ ^[1-9][0-9]{0,6}$ ]] || fail "Use positive integer resources."
+bridges=()
+for path in /sys/class/net/*/bridge; do
+  [[ -d $path ]] && bridges+=("$(basename "$(dirname "$path")")")
 done
-grep -Fxq -- "$storage" <<< "$roots" || fail "Unknown container storage."
-grep -Fxq -- "$cache" <<< "$templates" || fail "Unknown template storage."
-if [[ $gpu != none ]]; then
-  [[ $gpu =~ ^/dev/dri/renderD[0-9]+$ && -c $gpu ]] || fail "Invalid render device."
-fi
-pvesh get /cluster/nextid --vmid "$id" >/dev/null || fail "CT ID is in use."
+if [[ ! -d /sys/class/net/$bridge && ${#bridges[@]} -gt 0 ]]; then bridge=${bridges[0]}; fi
+
+ipv4() {
+  local octet
+  [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  local -a octets
+  IFS=. read -ra octets <<< "$1"
+  for octet in "${octets[@]}"; do
+    [[ $octet =~ ^(0|[1-9][0-9]?[0-9]?)$ ]] && ((octet <= 255)) || return 1
+  done
+  ((octets[0] > 0 && octets[0] < 224 && octets[0] != 127))
+}
+ip_number() {
+  local a b c d
+  IFS=. read -r a b c d <<< "$1"
+  echo $((a << 24 | b << 16 | c << 8 | d))
+}
+valid_static() {
+  local address=$1
+  [[ $address =~ /([1-9]|[12][0-9]|3[01])$ ]] && ipv4 "${address%/*}" || return 1
+  local number hostmask
+  number=$(ip_number "${address%/*}")
+  hostmask=$(( (1 << (32 - ${address#*/})) - 1 ))
+  ((hostmask == 1 || ((number & hostmask) != 0 && (number & hostmask) != hostmask)))
+}
+static_network() {
+  local ip gw mask
+  valid_static "$1/${address#*/}" || return 1
+  ip=$(ip_number "${address%/*}")
+  gw=$(ip_number "$1")
+  mask=$(( (0xffffffff << (32 - ${address#*/})) & 0xffffffff ))
+  ((ip != gw && (ip & mask) == (gw & mask)))
+}
+valid() {
+  local input=$2 server
+  case $1 in
+    id) [[ $input =~ ^[1-9][0-9]{2,8}$ ]] && pvesh get /cluster/nextid --vmid "$input" >/dev/null ;;
+    hostname) [[ $input =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] ;;
+    storage) grep -Fxq -- "$input" <<< "$roots" ;;
+    cache) grep -Fxq -- "$input" <<< "$templates" ;;
+    bridge) [[ $input =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && -d /sys/class/net/$input ]] ;;
+    address) [[ $input == dhcp ]] || valid_static "$input" ;;
+    gateway) static_network "$input" ;;
+    dns)
+      [[ $input == auto ]] && return 0
+      local -a servers
+      read -ra servers <<< "$input"
+      (( ${#servers[@]} >= 1 && ${#servers[@]} <= 3 )) || return 1
+      for server in "${servers[@]}"; do ipv4 "$server" || return 1; done ;;
+    domain) [[ $input =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ && $input != *..* ]] ;;
+    vlan) [[ $input == none ]] || { [[ $input =~ ^[1-9][0-9]{0,3}$ ]] && ((input <= 4094)); } ;;
+    mtu) [[ $input == auto ]] || { [[ $input =~ ^[1-9][0-9]{2,4}$ ]] && ((input >= 576 && input <= 65535)); } ;;
+    mac) [[ $input == auto || ( $input =~ ^[[:xdigit:]][02468aAcCeE](:[[:xdigit:]]{2}){5}$ && $input != 00:00:00:00:00:00 ) ]] ;;
+    cores|memory|disk) [[ $input =~ ^[1-9][0-9]{0,6}$ ]] ;;
+    swap) [[ $input =~ ^(0|[1-9][0-9]{0,6})$ ]] ;;
+    gpu) [[ $input == none || ( $input =~ ^/dev/dri/renderD[0-9]+$ && -c $input ) ]] ;;
+    timezone) [[ $input == host || ( $input =~ ^[A-Za-z0-9_+/-]+$ && -f /usr/share/zoneinfo/$input ) ]] ;;
+    lan|onboot|firewall) [[ $input == yes || $input == no ]] ;;
+    *) return 1 ;;
+  esac
+}
+ask() {
+  local field=$1 prompt=$2 value
+  while true; do
+    read -rp "$prompt [${!field}]: " value </dev/tty
+    value=${value:-${!field}}
+    [[ $value != q ]] || exit 0
+    case $field in
+      lan|onboot|firewall)
+        case ${value,,} in y|yes) value=yes ;; n|no) value=no ;; esac ;;
+    esac
+    if valid "$field" "$value"; then
+      printf -v "$field" '%s' "$value"
+      return
+    fi
+    echo "Invalid $field. Try again or enter q to cancel." >&2
+  done
+}
+summary() {
+  cat <<EOF
+
+BBStreamer | Debian 13 | unprivileged LXC
+  CT $id ($hostname)    Timezone: $timezone    Start on boot: $onboot
+  CPU: $cores    RAM: $memory MiB    Swap: $swap MiB    Disk: $disk GiB
+  Storage: $storage    Template cache: $cache    Render device: $gpu
+  Bridge: $bridge    VLAN: $vlan    Firewall: $firewall    MTU: $mtu    MAC: $mac
+  IPv4: $address    Gateway: $gateway    DNS: $dns    Search domain: $domain
+  SSH tunnel: enabled    Private subnet dashboard: $lan
+
+EOF
+}
+while true; do
+  summary
+  read -rp "Create [Y], customize [c], or cancel [n]? " answer </dev/tty
+  case ${answer,,} in
+    ''|y|yes)
+      valid id "$id" || { echo "CT ID unavailable. Choose c to change it."; continue; }
+      valid bridge "$bridge" || { echo "Unknown bridge. Choose c to change it."; continue; }
+      break ;;
+    c|customize)
+      echo "Enter accepts the displayed value. Type q to cancel."
+      ask id "Unused CT ID"
+      ask hostname "Hostname"
+      ask timezone "Timezone (host or e.g. America/Chicago)"
+      ask onboot "Start on host boot (yes/no)"
+      ask storage "Container storage ($(echo "$roots" | xargs))"
+      ask cache "Template storage ($(echo "$templates" | xargs))"
+      ask cores "CPU cores"
+      ask memory "RAM in MiB"
+      ask swap "Swap in MiB (0 disables)"
+      ask disk "Disk in GiB"
+      ask bridge "Bridge (${bridges[*]:-enter an existing bridge})"
+      ask vlan "VLAN tag (1-4094 or none)"
+      ask address "IPv4 (dhcp or static CIDR e.g. 192.168.1.50/24)"
+      if [[ $address == dhcp ]]; then
+        gateway=none
+      else
+        ask gateway "Gateway IPv4 in the same subnet"
+      fi
+      ask dns "DNS (auto or up to three IPv4 addresses separated by spaces)"
+      ask domain "DNS search domain (auto or domain)"
+      ask mac "MAC (auto or unicast e.g. 02:00:00:00:12:34)"
+      ask mtu "MTU (auto or bytes)"
+      ask firewall "Enable Proxmox interface firewall (yes/no)"
+      ask gpu "Render device (${devices[*]:-none detected}, or none)"
+      ask lan "Allow unauthenticated dashboard access from the private subnet (yes/no)"
+      if [[ $lan == yes && $address != dhcp && ! $address =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
+        echo "The dashboard requires a private subnet. Using SSH access only."
+        lan=no
+      fi ;;
+    n|no|q) exit 0 ;;
+    *) echo "Choose y, c, or n." ;;
+  esac
+done
+net="name=eth0,bridge=$bridge,ip=$address,type=veth"
+if [[ $address != dhcp ]]; then net+=",gw=$gateway"; fi
+if [[ $vlan != none ]]; then net+=",tag=$vlan"; fi
+if [[ $mtu != auto ]]; then net+=",mtu=$mtu"; fi
+if [[ $mac != auto ]]; then net+=",hwaddr=$mac"; fi
+if [[ $firewall == yes ]]; then net+=",firewall=1"; fi
+options=(--timezone "$timezone")
+if [[ $dns != auto ]]; then options+=(--nameserver "$dns"); fi
+if [[ $domain != auto ]]; then options+=(--searchdomain "$domain"); fi
 archive=$(mktemp)
 trap 'rm -f -- "$archive"' EXIT
 curl -fsSL --retry 3 https://codeload.github.com/InertiaImpact/BBStreamer/tar.gz/refs/heads/codex/proxmox -o "$archive"
@@ -84,8 +202,8 @@ if ! pveam list "$cache" | awk '{print $1}' | grep -Fx "$volume" >/dev/null; the
   pveam download "$cache" "$template"
 fi
 pct create "$id" "$volume" --hostname "$hostname" --unprivileged 1 --features nesting=1 \
-  --cores "$cores" --memory "$memory" --swap 512 --rootfs "$storage:$disk" \
-  --net0 "name=eth0,bridge=$bridge,ip=dhcp,type=veth" --onboot 0
+  --cores "$cores" --memory "$memory" --swap "$swap" --rootfs "$storage:$disk" \
+  --net0 "$net" "${options[@]}" --onboot 0
 trap 'echo "Setup interrupted. CT $id retained for inspection. Use pct enter $id." >&2' ERR
 if [[ $gpu != none ]]; then
   # Guest video group on Debian.
@@ -99,12 +217,15 @@ for attempt in {1..60}; do
   if [[ -n $ip ]] && guest getent hosts deb.debian.org >/dev/null 2>&1; then break; fi
   sleep 2
 done
-[[ -n $ip ]] && guest getent hosts deb.debian.org >/dev/null || fail "CT $id needs DHCP and DNS. Inspect with pct enter $id."
+[[ -n $ip ]] && guest getent hosts deb.debian.org >/dev/null || fail "CT $id needs working IPv4 and DNS. Inspect with pct enter $id."
+if [[ $address != dhcp && $ip != "${address%/*}" ]]; then
+  fail "CT $id reported $ip instead of $address. Inspect with pct enter $id."
+fi
 pct push "$id" "$archive" /root/bbstreamer.tar.gz
 guest mkdir /root/bbstreamer-source
 guest tar -xzf /root/bbstreamer.tar.gz --strip-components=1 -C /root/bbstreamer-source
 guest bash /root/bbstreamer-source/install/bbstreamer-install.sh "$lan"
-pct set "$id" --onboot 1
+if [[ $onboot == yes ]]; then pct set "$id" --onboot 1; fi
 echo "BBStreamer CT $id is ready. From your computer, run:"
 echo "ssh -N -L 8085:127.0.0.1:8085 -L 8081:127.0.0.1:8081 bbtunnel@$ip"
 echo "BambuBoard: http://127.0.0.1:8081/setup   Dashboard: http://127.0.0.1:8085"

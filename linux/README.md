@@ -6,11 +6,23 @@ Run this command once in the **Proxmox node’s root shell**. It downloads the p
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/ct/bbstreamer.sh)"
 ```
 
-Press **Enter** for defaults or **c** to customize. The host needs amd64, a current Debian 13 template catalog, template and container storage, and a bridge with DHCP, DNS and internet access. The guest must be able to reach your printer.
+Review the settings and press **Enter** to create the container, **c** to customize, or **n** to cancel. In customization, Enter keeps the displayed value and **q** cancels. The summary reappears before creation so you can revise any setting.
+
+The host needs amd64, a current Debian 13 template catalog, template and container storage, and a bridge with working IPv4, DNS and internet access. The guest must be able to reach your printer.
+
+| Setting | Choices |
+| --- | --- |
+| Container | Next free or custom CT ID, hostname, host or named timezone, start on boot |
+| Resources | CPU cores, RAM, swap (including zero), disk size, container storage, template cache |
+| Network | Bridge, VLAN tag, DHCP or static IPv4, gateway, MAC address, MTU, interface firewall |
+| DNS | Automatic or up to three space-separated IPv4 servers, optional search domain |
+| Streaming | Optional render device, SSH-only or private subnet dashboard |
+
+For a fixed address, enter an unused IP with its prefix, for example `192.168.1.50/24`, followed by the gateway on that subnet, for example `192.168.1.1`. Reserve the IP outside your DHCP pool. The installer checks address syntax and subnet membership. It cannot confirm that another device has never claimed the address.
 
 - Defaults create an unprivileged LXC named `bbstreamer` with the next free ID, 4 cores, 4096 MiB RAM, a 20 GiB disk, and DHCP on `vmbr0`. Nesting allows Chromium to use its sandbox.
 - Customize to select storage, bridge, resources, a render device such as `/dev/dri/renderD128`, or LAN dashboard access. Device mapping requires Proxmox support for `dev0`. FFmpeg probes encoders and can fall back to software. NVIDIA driver setup is manual.
-- The installer verifies the dashboard, BambuBoard, Chromium and an H.264 encoder before enabling container startup at host boot. On failure, inspect the retained CT with `pct enter ID` and `journalctl -u bbstreamer`. Re-running the host command provisions a new CT.
+- The installer verifies the dashboard, BambuBoard, Chromium and an H.264 encoder before applying the selected boot policy. On failure, inspect the retained CT with `pct enter ID` and `journalctl -u bbstreamer`. Re-running the host command provisions a new CT.
 - The default dashboard is loopback-only. The optional LAN dashboard allows anyone on the guest’s private IPv4 subnet to control the app without login. Use the SSH tunnel for credentials, Google sign-in, and BambuBoard setup.
 
 ## First connection
