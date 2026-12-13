@@ -1,0 +1,6 @@
+{
+  "name": "Rotating Print Model",
+  "description": "A slowly rotating full-print preview built from the current sliced toolpath. Colors use the sliced file when available.",
+  "recommendedSize": { "w": 640, "h": 640 },
+  "tags": ["3d", "model", "rotation", "gcode"]
+}

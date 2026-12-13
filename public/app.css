@@ -47,6 +47,23 @@ h2 { font-size: 1.16rem; letter-spacing: -.02em; }
 h3 { font-size: 1.02rem; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 23px; }
 .page-head p { color: var(--muted); margin-top: 9px; }
+.automation-card { display:flex; align-items:center; justify-content:space-between; gap:22px; padding:22px 24px; margin-bottom:24px; background:linear-gradient(110deg,#1b302f,#18222e 60%); border-color:#36534e; }
+.control-label { color:var(--mint); font-size:.7rem; letter-spacing:.12em; font-weight:750; margin-bottom:7px; }
+.automation-card h2 { font-size:1.3rem; }
+.automation-card p, .section-heading p { color:var(--muted); font-size:.87rem; margin-top:5px; line-height:1.45; }
+.automation-actions { display:flex; flex-wrap:wrap; align-items:center; gap:9px; }
+.stop-button { color:#ffc5ad; border-color:#70483d; background:#322523; }
+.queue-panel { margin-bottom:24px; }
+.section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.queue-panel .section-heading { padding:18px 20px 8px; }
+.printer-section-heading { margin:0 2px 12px; }
+.queue-count { border-radius:20px; padding:4px 10px; background:#3d3524; color:#f5d792; font-size:.8rem; }
+.queue-row { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.queue-row button { padding:5px 10px; font-size:.8rem; }
+.activity-heading { padding:17px 20px 8px; }
+.activity-heading h2 { padding:0; }
+.activity-heading p { margin-top:5px; }
+.data-list.activity-list { max-height:420px; overflow:auto; }
 .printer-grid, .overview-bottom, .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 13px; }
 .card-top { display: flex; align-items: center; gap: 13px; padding: 19px 20px 15px; }
@@ -76,6 +93,7 @@ dd { margin: 5px 0 0; font-variant-numeric: tabular-nums; }
 .card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 15px; padding: 12px 20px; border-top: 1px solid var(--line); font-size: .85rem; }
 .overview-bottom { margin-top: 16px; }
 .list-panel h2 { padding: 17px 20px 11px; }
+.list-panel .activity-heading h2 { padding: 0; }
 .data-list { padding: 0 20px; margin: 0 0 7px; list-style: none; }
 .data-list li { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .data-list li:first-child { border-top: 0; }
@@ -114,6 +132,7 @@ dialog::backdrop { background: #06090cbd; }
 #preview-image { display: block; width: 100%; margin-top: 14px; background: black; border-radius: 7px; }
 
 @media (max-width: 740px) {
+  .automation-card { align-items:flex-start; flex-direction:column; }
   .shell { width: calc(100% - 32px); }
   .header-inner { gap: 12px; }
   nav { margin-left: auto; }

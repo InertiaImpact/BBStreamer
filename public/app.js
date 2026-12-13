@@ -85,7 +85,7 @@ async function settings() {
   byId('youtube-signin-location').hidden = !data.signInOnHost;
   byId('youtube-connect').textContent = googleSaved ? 'Reconnect YouTube' : 'Connect YouTube';
   for (const key of Object.keys(config)) {
-    if (key === 'printers') continue;
+    if (key === 'printers' || !fields[key]) continue;
     if (fields[key].type === 'checkbox') fields[key].checked = config[key];
     else fields[key].value = config[key];
   }
@@ -118,7 +118,33 @@ function list(id, items, empty, makeItem) {
 function draw(state) {
   snapshot = state;
   const activity = state.streamCount ? ` · ${state.streamCount} of ${state.maxStreams} capture slots in use` : '';
-  byId('automation-summary').textContent = (state.automatic ? 'Automatic streaming enabled' : 'Automatic streaming off') + activity;
+  byId('automation-summary').textContent = 'Manage your printers and broadcasts from one place.';
+  const mode = state.automationMode;
+  byId('automation-title').textContent = mode === 'paused' ? 'Streaming paused' : mode === 'stopped' ? 'Streaming stopped' : 'Streaming is on';
+  byId('automation-detail').textContent = (mode === 'paused' ? 'New prints are queued; broadcasts already live keep running.' : mode === 'stopped' ? 'Prints are monitored but ignored for streaming.' : 'New prints start automatically when a slot is available.') + activity;
+  byId('automation-run').textContent = mode === 'paused' ? 'Resume streaming' : 'Start streaming';
+  byId('automation-run').hidden = mode === 'running';
+  byId('automation-pause').hidden = mode !== 'running';
+  byId('automation-stop').hidden = mode === 'stopped';
+  byId('queue-panel').hidden = !state.queue?.length;
+  byId('queue-count').textContent = `${state.queue?.length || 0} queued`;
+  list('queue', state.queue || [], '', (row, job) => {
+    row.className = 'queue-row';
+    const info = document.createElement('div');
+    info.textContent = `${job.printerName} · ${job.printName || '3D print'}`;
+    const detail = document.createElement('small');
+    detail.textContent = `${job.endedAt ? (job.outcome || 'Finished') + ' · ' : ''}${job.progress ?? 0}% · ${job.layer ?? '—'} / ${job.layers ?? '—'} layers`;
+    info.append(detail);
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.textContent = 'Cancel';
+    cancel.setAttribute('aria-label', `Cancel queued stream for ${job.printName || job.printerName}`);
+    cancel.addEventListener('click', async () => {
+      cancel.disabled = true;
+      try { await api('automation/cancel', { id: job.id }); await refresh(); }
+      catch (error) { notice(error.message, true); cancel.disabled = false; }
+    });
+    row.append(info, cancel);
+  });
   byId('google-status').textContent = state.channel ? `Connected to ${state.channel.name}` : 'No channel connected';
   for (const [id, card] of cards) {
     if (Object.hasOwn(state.printers, id)) continue;
@@ -185,11 +211,16 @@ function draw(state) {
       row.append(link);
     }
   });
-  list('activity', state.events.slice(0, 6), 'No activity yet.', (row, event) => {
+  list('activity', state.events, 'No activity yet.', (row, event) => {
     const at = document.createElement('time');
     at.dateTime = new Date(event.at).toISOString();
     at.textContent = time.format(event.at);
     row.append(at, document.createTextNode('  ·  ' + event.message));
+    if (event.url) {
+      const link = document.createElement('a');
+      Object.assign(link, { href: event.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open broadcast' });
+      row.append(link);
+    }
   });
 }
 
@@ -222,6 +253,17 @@ async function preview(id) {
 byId('show-overview').addEventListener('click', () => show('overview'));
 byId('show-settings').addEventListener('click', () => show('settings'));
 byId('configure').addEventListener('click', () => show('settings'));
+for (const [id, mode] of [['automation-run', 'running'], ['automation-pause', 'paused'], ['automation-stop', 'stopped']]) {
+  byId(id).addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (mode === 'stopped' && (snapshot?.streamCount || snapshot?.queue?.length) &&
+        !window.confirm('Stop streaming? Live broadcasts will end and queued prints will be canceled.')) return;
+    button.disabled = true;
+    try { await api('automation', { mode }); await refresh(); notice(mode === 'stopped' ? 'Streaming stopped.' : mode === 'paused' ? 'Streaming paused.' : 'Streaming resumed.'); }
+    catch (error) { notice(error.message, true); }
+    finally { button.disabled = false; }
+  });
+}
 byId('add-printer').addEventListener('click', () => {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   addPrinterEditor(id).focus();
@@ -232,7 +274,7 @@ form.addEventListener('submit', async event => {
   const button = event.submitter;
   button.disabled = true;
   const input = { printers: {}, discordToken: fields.discordToken.value, revision: configRevision };
-  for (const key of Object.keys(config).filter(key => key !== 'printers')) {
+  for (const key of Object.keys(config).filter(key => key !== 'printers' && fields[key])) {
     const field = fields[key];
     input[key] = field.type === 'checkbox' ? field.checked :
       ['maxStreams', 'captureFps', 'bitrate'].includes(key) ? Number(field.value) : field.value;
@@ -264,7 +306,16 @@ byId('youtube-connect').addEventListener('click', async event => {
     catch { throw new Error('The OAuth client file is not valid JSON.'); }
     const result = await api('youtube/connect', { client });
     if (result.openedOnHost) notice('Finish Google sign-in in the browser on the BBStreamer PC.');
-    else location.assign(result.url);
+    else {
+      notice('Open Google sign-in in your browser: ');
+      const link = document.createElement('a');
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Continue to Google';
+      byId('notice').append(link);
+      window.open(result.url, '_blank', 'noopener,noreferrer');
+    }
   } catch (error) { notice(error.message, true); }
   finally { button.disabled = false; }
 });

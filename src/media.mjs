@@ -360,7 +360,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     })();
     return stopping;
   }
-  return { metrics, stop };
+  return { metrics, stop, snapshot: () => lastFrame };
 }
 
 export async function previewOverlay(config, printer, signal) {

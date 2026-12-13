@@ -19,7 +19,7 @@ const argument = name => {
 };
 
 function openBrowser(url) {
-  const opener = spawn('explorer.exe', [url], { stdio: 'ignore', windowsHide: true });
+  const opener = spawn('explorer.exe', [url], { stdio: 'ignore', windowsHide: false });
   opener.on('error', () => {});
   opener.unref();
 }
@@ -84,8 +84,8 @@ async function main() {
     const discord = new Discord(store);
     controller = new Controller({ store, youtube, discord, caFile });
     const statusLog = controller.log.bind(controller);
-    controller.log = message => {
-      statusLog(message);
+    controller.log = (message, link) => {
+      statusLog(message, link);
       if (!log.destroyed) log.write(`${new Date().toISOString()} ${message.replace(/[\r\n]/g, ' ')}\n`);
     };
     nativeBoard = new NativeBoard(controller.log);
@@ -132,7 +132,7 @@ async function main() {
           return;
         }
         if (request.method === 'GET' && path === '/oauth/callback') {
-          if (binding || process.env.BBSTREAMER_EXTERNAL_AUTH === '1') {
+          if (binding) {
             send(403, { error: 'Finish Google sign-in in the browser on the BBStreamer PC.' });
             return;
           }
@@ -180,6 +180,16 @@ async function main() {
           return;
         }
         const body = await readBody(request);
+        if (path === '/api/automation') {
+          controller.setAutomation(body.mode);
+          send(200, { ok: true });
+          return;
+        }
+        if (path === '/api/automation/cancel') {
+          controller.cancelQueued(body.id);
+          send(200, { ok: true });
+          return;
+        }
         if (path === '/api/shutdown' && !binding) {
           send(200, { ok: true });
           setImmediate(() => { void close(); });

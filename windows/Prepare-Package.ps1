@@ -20,7 +20,7 @@ foreach ($dir in @($controller, $board, $runtime, $browser)) {
   if (Test-Path -LiteralPath $dir) { throw "The package folder already exists: $dir" }
   New-Item -ItemType Directory -Path $dir | Out-Null
 }
-foreach ($item in @('src', 'public', 'windows')) {
+foreach ($item in @('src', 'public', 'windows', 'widgets')) {
   Copy-Item -LiteralPath (Join-Path $root $item) -Destination $controller -Recurse
 }
 foreach ($item in @('package.json', 'package-lock.json')) {

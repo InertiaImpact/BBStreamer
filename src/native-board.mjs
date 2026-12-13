@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { readFile, access } from 'node:fs/promises';
+import { readFile, access, cp, mkdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { installOverlayTheme } from './overlay-theme.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 
@@ -29,7 +30,49 @@ export class NativeBoard {
     this.data = resolve(runtime, 'h2c');
     await access(join(this.folder, 'src', 'server.js'));
     await access(join(this.data, 'active-scene.json'));
+    const widgets = join(project, 'widgets');
+    try {
+      await access(widgets);
+      await mkdir(join(this.folder, 'public', 'widgets'), { recursive: true });
+      await cp(widgets, join(this.folder, 'public', 'widgets'), { recursive: true, force: true });
+      await installOverlayTheme(this.folder).catch(() => this.log('Semi-transparent overlay theme unavailable.'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      this.log('Additional overlay widgets are not available.');
+    }
     await this.launch();
+    this.previewTimer = setInterval(() => void this.checkPreview(), 15000);
+    this.previewTimer.unref();
+  }
+
+  async checkPreview() {
+    if (this.stopped || this.checkingPreview || this.previewWorker) return;
+    this.checkingPreview = true;
+    try {
+      const file = join(this.data, 'gcode-diagnostics.json');
+      const { mtimeMs } = await stat(file);
+      if (mtimeMs === this.previewReport) return;
+      const report = JSON.parse(await readFile(file, 'utf8'));
+      this.previewReport = mtimeMs;
+      if (report.error?.code !== 'ARCHIVE_LIMIT' || !report.job) return;
+      const { print } = JSON.parse(await readFile(join(this.data, 'data.json'), 'utf8'));
+      if (!print?._bb_job_id || print.subtask_name !== report.job.name ||
+          ['IDLE','FINISH','FAILED'].includes(print.gcode_state)) return;
+      if (this.previewJob === print._bb_job_id || this.stopped) return;
+      this.previewJob = print._bb_job_id;
+      const child = spawn(process.env.BBSTREAMER_NODE_BIN || process.execPath,
+        [join(project, 'src', 'wall-preview.mjs'), this.folder, this.data],
+        { stdio: 'ignore', windowsHide: true });
+      this.previewWorker = child;
+      child.on('error', () => this.log('Could not start the exterior wall preview.'));
+      child.once('close', code => {
+        this.previewWorker = null;
+        if (code !== 0) this.previewJob = null;
+        if (!this.stopped) this.log(code === 0 ? 'Exterior wall preview ready.' : 'Exterior wall preview unavailable.');
+      });
+    } catch (error) {
+      if (error.code !== 'ENOENT') this.log('Could not check the overlay preview diagnostics.');
+    } finally { this.checkingPreview = false; }
   }
 
   async launch() {
@@ -64,6 +107,8 @@ export class NativeBoard {
 
   async close() {
     this.stopped = true;
+    clearInterval(this.previewTimer);
+    this.previewWorker?.kill();
     clearTimeout(this.timer);
     const child = this.child;
     if (!child || child.exitCode !== null) return;

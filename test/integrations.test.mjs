@@ -71,10 +71,33 @@ test('Discord suppresses mentions and applies the same durable message marker on
     assert.equal(body.enforce_nonce, true);
     assert.equal(body.nonce.length, 24);
     assert.deepEqual(body.allowed_mentions, { parse: [] });
+    assert.match(body.embeds[0].description, /Watch live/);
     assert.equal(body.embeds[0].footer.text, api.marker(sampleJob));
     return response({ id: 'discord1' });
   });
   assert.equal((await api.post(sampleJob, api.payload(sampleJob, 'Live'))).id, 'discord1');
+});
+
+test('Discord posts a snapshot and labels completed broadcasts as replays', async () => {
+  const job = { ...sampleJob, endedAt: sampleJob.startedAt + 3600000, outcome: 'Completed', layer: 25, layers: 25 };
+  const api = new Discord({ credentials: { discordToken: 'fixture-token' } }, async (_url, options) => {
+    const body = JSON.parse(options.body.get('payload_json'));
+    assert.match(body.embeds[0].description, /Watch replay/);
+    assert.match(body.embeds[0].description, /1h 0m/);
+    assert.match(body.embeds[0].description, /Filament changes \(planned\): unavailable/);
+    assert.equal(body.embeds[0].image.url, 'attachment://snapshot.jpg');
+    assert.equal(options.body.get('files[0]').name, 'snapshot.jpg');
+    return response({ id: 'discord1' });
+  });
+  await api.post(job, api.payload(job, 'Completed', true), undefined, Buffer.from('fixture'));
+});
+
+test('Discord labels sliced-file change counts as planned', () => {
+  const api = new Discord({ credentials: {} });
+  const body = api.payload({ ...sampleJob, endedAt: sampleJob.startedAt + 1000,
+    plannedChanges: { available: true, filament: 12, nozzle: 8 } }, 'Completed');
+  assert.match(body.embeds[0].description, /Filament changes \(planned\): 12/);
+  assert.match(body.embeds[0].description, /Nozzle changes \(planned\): 8/);
 });
 
 test('Discord honors rate limit delays without sending another request', async () => {
@@ -121,4 +144,16 @@ test('archive uses the replay video ID and skips re-insertion after a lost respo
   publicPlaylist = true;
   await assert.rejects(() => api.archive(job, () => assert.fail('Public playlist')), /Unlisted or Private/);
   assert.equal(writes, 1);
+});
+
+test('only an active printer fault adds a red card below the Discord snapshot', () => {
+  const api = new Discord({ credentials: {} });
+  const fault = { ...sampleJob, printError: '07008011' };
+  const { embeds } = api.payload(fault, 'Print paused', true);
+  assert.equal(embeds.length, 2);
+  assert.equal(embeds[0].image.url, 'attachment://snapshot.jpg');
+  assert.equal(embeds[1].color, 0xed4245);
+  assert.match(embeds[1].footer.text, /0700_8011/);
+  assert.equal(api.payload(sampleJob, 'Print paused').embeds.length, 1);
+  assert.equal(api.payload({ ...fault, endedAt: Date.now() }, 'Failed').embeds.length, 1);
 });

@@ -37,6 +37,16 @@ function printName(raw) {
     .replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 100) || null;
 }
 
+function printError(value) {
+  const text = String(value ?? '').trim().toUpperCase();
+  const hex = /^(?:0X[\dA-F]{1,8}|[\dA-F]{4}_[\dA-F]{4}|[\dA-F]{8})$/;
+  const code = typeof value === 'string' && hex.test(text)
+    ? parseInt(text.replace('_', ''), 16)
+    : /^\d{1,10}$/.test(text) ? Number(text) : 0;
+  if (!code || code >= 0xffffffff || code === 0x0300400c) return null;
+  return code.toString(16).toUpperCase().padStart(8, '0');
+}
+
 export class PrintReports {
   snapshot = {};
   stateAt = 0;
@@ -72,6 +82,7 @@ export class PrintReports {
     return {
       state: raw.gcode_state, explicitState: nextState, stateAt: this.stateAt, observedAt: this.observedAt,
       name: printName(raw),
+      printError: printError(raw.print_error),
       identity: { subtask: reportId(raw.subtask_id), task: reportId(raw.task_id), started: reportId(raw.gcode_start_time) },
       progress: nonNegative(raw.mc_percent, 100), remaining: nonNegative(raw.mc_remaining_time, 100000),
       layer: nonNegative(raw.layer_num, 100000), layers: nonNegative(raw.total_layer_num, 100000),

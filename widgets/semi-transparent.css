@@ -1,0 +1,50 @@
+/* Loaded only for the Semi-transparent widget theme. */
+html body {
+  background: transparent !important;
+  color: white;
+  text-shadow: 0 2px 3px #000;
+}
+
+.bed-title,
+.progressBarContainer,
+#noteDisplay {
+  background: rgba(10, 16, 25, .77) !important;
+  border-radius: 12px;
+}
+
+.progressBarContainer:has(> #printStatus) {
+  box-sizing: border-box;
+  padding: 10px 18px 12px;
+}
+
+#printStatus {
+  line-height: 1.25;
+  margin-bottom: 8px;
+}
+
+.bed-title :is(h2, h3, h4),
+.finePrint,
+.finePrint *,
+.printStatus,
+.fan-label,
+.fan-pct,
+.version,
+#noteDisplay {
+  color: white !important;
+  font-weight: 700 !important;
+  text-shadow: 0 2px 3px #000 !important;
+}
+
+.bed-title .fade {
+  color: #dceaff !important;
+  font-weight: 600;
+}
+
+.bed-title .finePrint { font-size: 1.4em; }
+.bed-title:has(h4:nth-of-type(3)) .finePrint { font-size: 1.25em; }
+.printDetailsContainer h3 { font-size: 1.82em; line-height: 1.32; }
+
+#syncStatus:not(:empty),
+#status:not(:empty) {
+  text-shadow: 0 1px 4px black, 0 0 3px rgb(0 0 0 / 5%) !important;
+}

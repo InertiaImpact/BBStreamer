@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rotating Print Model</title>
+<script src="../_customizer.js"></script>
+<script type="importmap">{"imports":{"three":"../../vendor/three.module.js","lil-gui":"../../vendor/lil-gui.esm.js"}}</script>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font:14px system-ui;color:#fff}canvas{width:100%;height:100%;display:block}#status{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1em;text-shadow:0 1px 4px #000;pointer-events:none}</style>
+</head><body><canvas id="model"></canvas><div id="status">Waiting for a print…</div><script src="../../js/gcode-job.js"></script><script type="module">import {startPreview} from "../gcode-viz/wall-view.js"; startPreview(true, () => import("./model.js"));</script></body></html>

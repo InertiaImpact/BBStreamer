@@ -54,7 +54,12 @@ function fixture(t, { maxStreams = 2, automatic = true, youtubePlaylistId = '' }
       messages.set(job.id, message);
       return message;
     },
-    edit: async (job, payload) => { counts.edited++; messages.get(job.id).payload = payload; },
+    edit: async (job, payload) => {
+      counts.edited++;
+      const message = [...messages.values()].find(item => item.id === job.discordMessageId);
+      if (!message) throw new ServiceError('Discord', 404);
+      message.payload = payload;
+    },
   };
   const media = {
     encoders: { clear() {}, choose: async () => 'libx264' },
@@ -74,7 +79,7 @@ function fixture(t, { maxStreams = 2, automatic = true, youtubePlaylistId = '' }
     store = new Store(dir, testVault);
     if (!store.get('config')) store.saveSettings(config, credentials);
     controller = new Controller({
-      store, youtube, discord, media, now: () => time,
+      store, youtube, discord, media, now: () => time, plannedChanges: async () => ({ available: false }),
       monitor(options) {
         printers[options.printer.serial === 'X1CTEST' ? 'x1c' : 'h2c'] = { ...options, reports: new PrintReports() };
         return { close() {}, pushAll() {} };
@@ -201,6 +206,78 @@ test('two printers get distinct broadcasts; restart reuses the live broadcast an
   assert.deepEqual(f.store.unsettled(), []);
 });
 
+test('a canceled print followed by the same print reuses its Discord post and gets a new broadcast', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'first', subtask_name: 'Bracket' });
+  await f.step(); f.live('h2c'); await f.step(); await f.step();
+  const first = f.store.active('h2c');
+  assert.equal(f.counts.posted, 1);
+  f.report('h2c', { gcode_state: 'FAILED', subtask_id: 'first', print_error: 0x0300400c });
+  await f.step(); await f.step();
+  assert.equal(f.store.job(first.id).outcome, 'Canceled');
+  await f.restart();
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'second', subtask_name: 'Bracket' });
+  await f.step(); await f.step();
+  const second = f.store.active('h2c');
+  assert.notEqual(second.id, first.id);
+  assert.notEqual(second.broadcastId, first.broadcastId);
+  f.live('h2c'); await f.step(12000); await f.step();
+  assert.equal(f.counts.posted, 1);
+  assert.equal(f.store.job(second.id).discordMessageId, f.store.job(first.id).discordMessageId);
+  assert.equal(f.messages.get(first.id).payload, 'Live');
+  assert.equal(f.store.job(first.id).discordSupersededBy, second.id);
+});
+
+test('a different print after cancellation creates a new Discord post', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'first', subtask_name: 'Bracket' });
+  await f.step(); f.live('h2c'); await f.step(); await f.step();
+  f.report('h2c', { gcode_state: 'FAILED', subtask_id: 'first', print_error: 0x0300400c });
+  await f.step(); await f.step();
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'second', subtask_name: 'Hook' });
+  await f.step(); await f.step(); f.live('h2c'); await f.step(12000); await f.step();
+  assert.equal(f.counts.posted, 2);
+});
+
+test('a deleted canceled-print post is replaced for the retry', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'first', subtask_name: 'Bracket' });
+  await f.step(); f.live('h2c'); await f.step(); await f.step();
+  const first = f.store.active('h2c');
+  f.report('h2c', { gcode_state: 'FAILED', subtask_id: 'first', print_error: 0x0300400c });
+  await f.step(); await f.step();
+  f.messages.delete(first.id);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'second', subtask_name: 'Bracket' });
+  await f.step(); await f.step(); f.live('h2c'); await f.step(12000); await f.step();
+  assert.equal(f.counts.posted, 2);
+  assert.ok(f.store.active('h2c').discordMessageId);
+});
+
+test('a same-name retry reuses the post when the printer reports a stop as failed with no error code', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'first', subtask_name: 'Bracket' });
+  await f.step(); f.live('h2c'); await f.step(); await f.step();
+  const first = f.store.active('h2c');
+  f.report('h2c', { gcode_state: 'FAILED', subtask_id: 'first', print_error: 0 });
+  await f.step(); await f.step();
+  assert.equal(f.store.job(first.id).outcome, 'Failed');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'second', subtask_name: 'Bracket' });
+  await f.step(); await f.step(); f.live('h2c'); await f.step(12000); await f.step();
+  assert.equal(f.counts.posted, 1);
+  assert.equal(f.store.active('h2c').discordMessageId, f.store.job(first.id).discordMessageId);
+});
+
+test('an immediate restart with the same printer job identifier is treated as a new print', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'same', subtask_name: 'Bracket' });
+  await f.step(); f.live('h2c'); await f.step(); await f.step();
+  const first = f.store.active('h2c');
+  f.report('h2c', { gcode_state: 'FAILED', subtask_id: 'same', print_error: 0x0300400c });
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'same', subtask_name: 'Bracket' });
+  assert.notEqual(f.store.active('h2c').id, first.id);
+  assert.equal(f.store.job(first.id).outcome, 'Canceled');
+});
+
 test('lost insert response and lost Discord response are reconciled', async t => {
   const f = fixture(t);
   const insert = f.youtube.insertBroadcast;
@@ -279,6 +356,106 @@ test('monitoring stays active while automatic streaming is off', async t => {
   assert.equal(f.counts.started, 0);
 });
 
+test('planned H2C changes are saved with the matching print and survive restart', async t => {
+  const f = fixture(t);
+  f.controller.plannedChanges = async (_overlay, job) => {
+    assert.equal(job.printName, 'Multicolor fixture');
+    return { available: true, filament: 12, nozzle: 8, source: 'H2C sliced file' };
+  };
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'stats1', subtask_name: 'Multicolor fixture' });
+  await f.step();
+  assert.equal(f.store.active('h2c').plannedChanges.filament, 12);
+  const id = f.store.active('h2c').id;
+  await f.restart();
+  assert.equal(f.store.job(id).plannedChanges.nozzle, 8);
+});
+
+test('pause queues and tracks a print, then resumes it at the current progress', async t => {
+  const f = fixture(t);
+  f.controller.setAutomation('paused');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'queued1', subtask_name: 'Queued print', mc_percent: 10 });
+  await f.step();
+  assert.equal(f.counts.inserted, 0);
+  assert.equal(f.counts.posted, 0);
+  await f.step(11000);
+  f.report('h2c', { gcode_state: 'RUNNING', mc_percent: 45 });
+  await f.step();
+  assert.equal(f.store.active('h2c').progress, 45);
+  await f.restart();
+  assert.equal(f.controller.automationMode, 'paused');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'queued1', mc_percent: 45 });
+  f.controller.setAutomation('running');
+  await f.step();
+  assert.equal(f.counts.inserted, 1);
+  assert.equal(f.store.active('h2c').progress, 45);
+});
+
+test('completed queued print posts only after resume, and canceled jobs stay ignored', async t => {
+  const f = fixture(t);
+  f.controller.setAutomation('paused');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'queued2', subtask_name: 'Finished while paused' });
+  f.report('h2c', { gcode_state: 'FINISH', subtask_id: 'queued2', mc_percent: 100 });
+  await f.step();
+  assert.equal(f.counts.inserted, 0);
+  assert.equal(f.counts.posted, 0);
+  assert.equal(f.controller.snapshot().queue.length, 1);
+  f.controller.setAutomation('running');
+  await f.step();
+  assert.equal(f.counts.posted, 1);
+  assert.equal(f.counts.inserted, 0);
+  f.controller.setAutomation('paused');
+  f.report('x1c', { gcode_state: 'RUNNING', subtask_id: 'cancel1', subtask_name: 'Canceled queue item' });
+  f.controller.cancelQueued(f.store.active('x1c').id);
+  f.controller.setAutomation('running');
+  await f.step();
+  assert.equal(f.counts.inserted, 0);
+});
+
+test('stop cancels the queue and ignores those prints after restarting automation', async t => {
+  const f = fixture(t);
+  f.controller.setAutomation('paused');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'stop1', subtask_name: 'Discarded' });
+  f.controller.setAutomation('stopped');
+  await f.restart();
+  assert.equal(f.controller.automationMode, 'stopped');
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'stop1' });
+  f.controller.setAutomation('running');
+  await f.step();
+  assert.equal(f.counts.inserted, 0);
+  assert.equal(f.store.active('h2c').ignored, true);
+});
+
+test('pausing keeps an active broadcast and stopping ends it', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'live1', subtask_name: 'Live print' });
+  await f.step();
+  f.live('h2c');
+  await f.step();
+  f.controller.setAutomation('paused');
+  await f.step();
+  assert.equal(f.counts.stopped, 0);
+  f.controller.setAutomation('stopped');
+  await f.step();
+  await f.step();
+  assert.equal(f.counts.stopped, 1);
+  assert.equal(f.counts.completed, 1);
+  assert.equal(f.store.recent()[0].outcome, 'Streaming stopped');
+});
+
+test('pausing also queues an already-waiting print when all stream slots are busy', async t => {
+  const f = fixture(t, { maxStreams: 1 });
+  f.report('x1c', { gcode_state: 'RUNNING', subtask_id: 'busy1', subtask_name: 'Streaming' });
+  await f.step();
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'waiting1', subtask_name: 'Waiting' });
+  await f.step();
+  f.controller.setAutomation('paused');
+  f.report('h2c', { gcode_state: 'FINISH', subtask_id: 'waiting1', mc_percent: 100 });
+  assert.equal(f.controller.snapshot().queue.length, 1);
+  f.controller.setAutomation('running');
+  await f.step();
+  assert.equal(f.counts.posted, 1);
+});
+
 test('a progress reset after a missed finish starts a fresh local-file job', async t => {
   const f = fixture(t);
   f.report('x1c', { gcode_state: 'RUNNING', gcode_file: 'fixture.gcode', mc_percent: 95 });
@@ -337,4 +514,30 @@ test('playlist archiving retries after restart without holding up Discord or the
   assert.equal(f.store.job(first.id).playlistDone, true);
   assert.equal(f.store.job(first.id).settled, true);
   assert.equal(f.store.active('x1c').broadcastId, 'event2');
+});
+
+test('printer errors update and clear the same announcement immediately', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: 'alert', subtask_name: 'Bracket' });
+  await f.step();
+  f.live('h2c');
+  await f.step();
+  await f.step();
+  const messageId = f.store.active('h2c').discordMessageId;
+  const baseline = f.counts.edited;
+  f.report('h2c', { print_error: 0x07008011 });
+  await f.step();
+  assert.equal(f.store.active('h2c').discordErrorCode, '07008011');
+  f.report('h2c', { mc_percent: 30 });
+  await f.step();
+  assert.equal(f.counts.edited, baseline + 1);
+  f.report('h2c', { print_error: '0700_8012' });
+  await f.step();
+  assert.equal(f.store.active('h2c').discordErrorCode, '07008012');
+  f.report('h2c', { print_error: 0 });
+  await f.step();
+  assert.equal(f.store.active('h2c').discordErrorCode, null);
+  assert.equal(f.counts.edited, baseline + 3);
+  assert.equal(f.counts.posted, 1);
+  assert.equal(f.store.active('h2c').discordMessageId, messageId);
 });

@@ -1,0 +1,6 @@
+{
+  "name": "Gcode Toolpath",
+  "description": "Shows estimated completed layers from printer telemetry. The current layer and simulated nozzle are hidden because their exact progress is not reported.",
+  "recommendedSize": { "w": 640, "h": 640 },
+  "tags": ["3d", "live", "gcode"]
+}

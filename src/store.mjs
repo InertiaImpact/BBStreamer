@@ -50,6 +50,7 @@ export class Store {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS active_printer_job ON jobs(printer) WHERE ended IS NULL;
         CREATE INDEX IF NOT EXISTS job_work ON jobs(settled, started);
+        CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, message TEXT NOT NULL, url TEXT);
       `);
       this.credentials = this.get('vault') ? this.vault.unseal(this.get('vault')) : {};
     } catch (error) {
@@ -99,6 +100,11 @@ export class Store {
     return row ? JSON.parse(row.data) : null;
   }
 
+  latestForPrinter(printer) {
+    const row = this.db.prepare('SELECT data FROM jobs WHERE printer = ? ORDER BY started DESC, rowid DESC LIMIT 1').get(printer);
+    return row ? JSON.parse(row.data) : null;
+  }
+
   recent() {
     return this.db.prepare('SELECT data FROM jobs ORDER BY started DESC LIMIT 16').all()
       .map(row => JSON.parse(row.data));
@@ -107,6 +113,15 @@ export class Store {
   unsettled() {
     return this.db.prepare('SELECT data FROM jobs WHERE settled = 0 ORDER BY started').all()
       .map(row => JSON.parse(row.data));
+  }
+
+  addActivity(at, message, url = null) {
+    this.db.prepare('INSERT INTO activity(at, message, url) VALUES (?, ?, ?)').run(at, message, url);
+    this.db.exec('DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 500)');
+  }
+
+  activity() {
+    return this.db.prepare('SELECT at, message, url FROM activity ORDER BY id DESC LIMIT 100').all();
   }
 
   saveJob(job) {

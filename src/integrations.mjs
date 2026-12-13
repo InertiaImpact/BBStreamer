@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const googleScope = 'https://www.googleapis.com/auth/youtube.force-ssl';
 const youtubeBase = 'https://www.googleapis.com/youtube/v3/';
@@ -299,6 +301,23 @@ function discordText(value) {
 
 const snowflakeTime = id => Number((BigInt(id) >> 22n) + 1420070400000n);
 
+const errorCatalogs = new Map();
+
+function errorDescription(serial, code) {
+  const model = serial?.slice(0, 3);
+  if (!process.env.ProgramFiles || !/^[A-Z0-9]{3}$/.test(model)) return null;
+  if (!errorCatalogs.has(model)) {
+    const file = join(process.env.ProgramFiles, 'Bambu Studio', 'resources', 'hms', `hms_en_${model}.json`);
+    try {
+      const entries = JSON.parse(readFileSync(file, 'utf8')).data.device_error.en;
+      errorCatalogs.set(model, new Map(entries.map(entry => [entry.ecode, entry.intro])));
+    } catch {
+      errorCatalogs.set(model, new Map());
+    }
+  }
+  return errorCatalogs.get(model).get(code);
+}
+
 export class Discord {
   constructor(store, fetcher = fetch) {
     this.store = store;
@@ -306,13 +325,13 @@ export class Discord {
     this.blockedUntil = 0;
   }
 
-  async api(path, { method, body, token } = {}) {
+  async api(path, { method, body, form, token } = {}) {
     token ??= this.store.credentials.discordToken;
     if (!token) throw new Error('Enter the Discord bot token in Settings.');
     if (Date.now() < this.blockedUntil) throw new ServiceError('Discord', 429, '', this.blockedUntil - Date.now());
     try {
       return await request(this.fetcher, 'Discord', new URL(path, discordBase), {
-        method, body, headers: { Authorization: `Bot ${token}` },
+        method, body, form, headers: { Authorization: `Bot ${token}` },
       });
     } catch (error) {
       if (error.status === 429) this.blockedUntil = Date.now() + Math.max(1000, error.retryMs);
@@ -337,19 +356,36 @@ export class Discord {
 
   marker(job) { return `Print ${job.id}`; }
 
-  payload(job, state) {
+  payload(job, state, hasSnapshot = false) {
     const progress = job.progress == null ? '' : ` · ${job.progress}%`;
     const layers = job.layer != null && job.layers ? ` · Layer ${job.layer}/${job.layers}` : '';
     const eta = !job.endedAt && job.remaining != null ? ` · ${job.remaining} min left` : '';
-    return {
-      allowed_mentions: { parse: [] },
-      embeds: [{
+    const elapsed = Math.max(0, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 60000));
+    const duration = `${Math.floor(elapsed / 60)}h ${elapsed % 60}m`;
+    const planned = job.plannedChanges?.available ? job.plannedChanges : null;
+    const summary = job.endedAt ? `\n⏱️ Observed duration: ${duration}\n🧱 Layers: ${job.layer ?? '—'} / ${job.layers ?? '—'}\n🧵 Filament changes (planned): ${planned ? planned.filament : 'unavailable'}\n🔧 Nozzle changes (planned): ${planned ? planned.nozzle : 'unavailable'}` : '';
+    const embed = {
         title: `${job.printerName} · ${job.printName || '3D print'}`,
-        description: `**${discordText(state)}**${progress}${layers}${eta}\n[Watch on YouTube](${watchUrl(job.broadcastId)})`,
+        description: `**${discordText(state)}**${progress}${layers}${eta}${summary}${job.broadcastId ? `\n${job.endedAt ? '🎬 [Watch replay]' : '🔴 [Watch live]'}(${watchUrl(job.broadcastId)})` : '\nFinished while streaming was paused.'}`,
         color: job.endedAt ? (job.outcome === 'Completed' ? 0x48b98c : 0xf0a562) : 0x4c8de1,
         footer: { text: this.marker(job) },
         timestamp: new Date(job.endedAt || job.startedAt).toISOString(),
-      }],
+      };
+    if (hasSnapshot) embed.image = { url: 'attachment://snapshot.jpg' };
+    const embeds = [embed];
+    if (!job.endedAt && /^[A-F0-9]{8}$/.test(job.printError)) {
+      const code = job.printError;
+      const detail = errorDescription(job.serial, code) || 'Check the printer display or Bambu Handy for details.';
+      embeds.push({
+        color: 0xed4245,
+        title: '⚠️  Printer needs attention',
+        description: discordText(detail.slice(0, 600)),
+        footer: { text: `Print error  ·  ${code.slice(0, 4)}_${code.slice(4)}` },
+      });
+    }
+    return {
+      allowed_mentions: { parse: [] },
+      embeds,
     };
   }
 
@@ -368,13 +404,21 @@ export class Discord {
     }
   }
 
-  post(job, payload, token) {
+  messageOptions(payload, token, image) {
+    if (!image?.length) return { token, body: payload };
+    const form = new FormData();
+    form.set('payload_json', JSON.stringify({ ...payload, attachments: [{ id: 0, filename: 'snapshot.jpg' }] }));
+    form.set('files[0]', new Blob([image], { type: 'image/jpeg' }), 'snapshot.jpg');
+    return { token, form };
+  }
+
+  post(job, payload, token, image) {
     return this.api(`channels/${job.discordChannel}/messages`, {
-      method: 'POST', token, body: { ...payload, nonce: job.id.replaceAll('-', '').slice(0, 24), enforce_nonce: true },
+      method: 'POST', ...this.messageOptions({ ...payload, nonce: job.id.replaceAll('-', '').slice(0, 24), enforce_nonce: true }, token, image),
     });
   }
 
-  edit(job, payload, token) {
-    return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { method: 'PATCH', body: payload, token });
+  edit(job, payload, token, image) {
+    return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { method: 'PATCH', ...this.messageOptions(payload, token, image) });
   }
 }

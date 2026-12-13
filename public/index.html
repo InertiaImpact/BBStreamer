@@ -25,8 +25,14 @@
     <section id="overview" aria-labelledby="overview-title">
       <div class="page-head">
         <div><h1 id="overview-title">Print streams</h1><p id="automation-summary">Checking controller status…</p></div>
-        <button type="button" class="primary" id="configure">Configure streaming</button>
+        <button type="button" id="configure">Settings</button>
       </div>
+      <section class="panel automation-card" aria-labelledby="automation-title">
+        <div><div class="control-label">STREAMING BOT</div><h2 id="automation-title">Checking status…</h2><p id="automation-detail">Printer monitoring stays on.</p></div>
+        <div class="automation-actions"><button type="button" id="automation-run" class="primary">Start streaming</button><button type="button" id="automation-pause">Pause</button><button type="button" id="automation-stop" class="stop-button">Stop</button></div>
+      </section>
+      <section class="panel queue-panel" id="queue-panel" hidden><div class="section-heading"><div><h2>Queued prints</h2><p>Tracking continues while streaming is paused.</p></div><span class="queue-count" id="queue-count"></span></div><ul class="data-list" id="queue"></ul></section>
+      <div class="section-heading printer-section-heading"><div><h2>Printers</h2><p>Live status and overlay controls</p></div></div>
       <div class="printer-grid" id="printer-grid"></div>
       <p class="empty" id="no-printers" hidden>Add a printer in Settings to start monitoring.</p>
       <div class="overview-bottom">
@@ -35,8 +41,8 @@
           <ul class="data-list" id="recent"></ul>
         </section>
         <section class="panel list-panel" aria-labelledby="activity-title">
-          <h2 id="activity-title">Activity</h2>
-          <ul class="data-list" id="activity"></ul>
+          <div class="section-heading activity-heading"><div><h2 id="activity-title">Activity</h2><p>Recent events and broadcast links</p></div></div>
+          <ul class="data-list activity-list" id="activity"></ul>
         </section>
       </div>
     </section>
@@ -69,7 +75,6 @@
                   <input name="youtubePlaylistId" type="text" maxlength="512" placeholder="YouTube playlist link or ID (optional)">
                 </label>
                 <small>Use an Unlisted or Private playlist from the connected channel.</small>
-                <label class="check"><input type="checkbox" name="automatic"> Start broadcasts automatically</label>
               </div>
             </fieldset>
             <fieldset class="panel">
