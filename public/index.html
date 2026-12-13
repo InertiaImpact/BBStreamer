@@ -109,6 +109,17 @@
         </div>
         <div class="form-actions"><button type="submit" class="primary">Save settings</button></div>
       </form>
+      <section class="panel backup-card" aria-labelledby="backup-title">
+        <div><h2 id="backup-title">BambuBoard backup and restore</h2>
+          <p>Save the published overlay and editable scenes. A full backup also includes BambuBoard printer settings and its access code.</p></div>
+        <div class="backup-controls">
+          <label>Contents<select id="board-backup-scope"><option value="appearance">Overlay appearance</option><option value="full">Appearance and printer settings</option></select></label>
+          <button type="button" id="board-backup-download">Download backup</button>
+          <label>Restore a backup file<input id="board-backup-file" type="file" accept=".json,application/json"></label>
+          <button type="button" id="board-backup-restore">Restore selected backup</button>
+        </div>
+        <small id="board-backup-local-note" hidden>Full backups contain credentials. Open Settings through the local dashboard or SSH tunnel for that option.</small>
+      </section>
     </section>
   </main>
 

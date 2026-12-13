@@ -123,6 +123,12 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var
 summary { cursor: pointer; font-size: .85rem; }
 .advanced { margin: 11px 0; }
 .form-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.backup-card { display:grid; gap:16px; margin-top:18px; padding:20px; }
+.backup-card p { color:var(--muted); font-size:.88rem; line-height:1.5; margin-top:6px; }
+.backup-card small { color:var(--muted); }
+.backup-controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+.backup-controls label { min-width:min(100%,230px); flex:1 1 230px; }
+.backup-controls button { flex:0 0 auto; }
 .notice { position: sticky; top: 10px; z-index: 2; padding: 11px 15px; border-radius: 8px; border: 1px solid #3c6159; color: #aef3d9; background: #1a322e; margin-bottom: 16px; overflow-wrap: anywhere; }
 .notice.error { border-color: #865341; color: #ffd1b6; background: #382724; }
 dialog { max-width: min(940px, calc(100% - 32px)); width: 100%; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: inherit; padding: 18px; }

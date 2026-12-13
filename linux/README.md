@@ -23,7 +23,7 @@ For a fixed address, enter an unused IP with its prefix, for example `192.168.1.
 - Defaults create an unprivileged LXC named `bbstreamer` with the next free ID, 4 cores, 4096 MiB RAM, a 20 GiB disk, and DHCP on `vmbr0`. Nesting allows Chromium to use its sandbox.
 - Customize to select storage, bridge, resources, a render device such as `/dev/dri/renderD128`, or LAN dashboard access. Device mapping requires Proxmox support for `dev0`. FFmpeg probes encoders and can fall back to software. NVIDIA driver setup is manual.
 - The installer verifies the dashboard, BambuBoard, Chromium and an H.264 encoder before applying the selected boot policy. On failure, inspect the retained CT with `pct enter ID` and `journalctl -u bbstreamer`. Re-running the host command provisions a new CT.
-- The default dashboard is loopback-only. The optional LAN dashboard allows anyone on the guest’s private IPv4 subnet to control the app without login. Use the SSH tunnel for credentials, Google sign-in, and BambuBoard setup.
+- The default dashboard is loopback-only. The optional LAN dashboard allows anyone on the configured private IPv4 range to control the app without login. New installs use `10.0.0.0/8`; change `BBSTREAMER_LAN_ALLOWED_CIDRS` in `/etc/bbstreamer/settings` to fit your network. Use the SSH tunnel for credentials, Google sign-in, and BambuBoard setup.
 
 ## Resume after a failed health check
 
@@ -42,6 +42,20 @@ This rechecks the running guest and finishes tunnel setup. It preserves the vaul
 3. Complete [BambuBoard setup](http://127.0.0.1:8081/setup) and publish a layout. The [dashboard](http://127.0.0.1:8085) uses `http://127.0.0.1:8081/live` for the H2C. Configure the printer, reconnect YouTube and Discord, and test a preview before enabling automation.
 4. Back up `/var/lib/bbstreamer` and securely retain `/etc/bbstreamer/vault.key`. The Linux controller uses its own vault. Windows DPAPI credentials and existing scenes are not copied by this installer.
 
+## BambuBoard backups
+
+Open **Settings → BambuBoard backup and restore** in BBStreamer. **Overlay appearance** downloads the published scene and all saved scenes. **Appearance and printer settings** also includes BambuBoard's `config.json`, which can contain the printer access code. The full option is available through the loopback dashboard or SSH tunnel, not the LAN dashboard. Restore accepts either backup type, checks its contents before writing, and refuses to run while a broadcast is live. A full restore restarts the bundled BambuBoard instance so printer settings take effect. Keep backup files outside the container as well as a Proxmox backup for complete recovery. The controls do not export BBStreamer's YouTube and Discord credentials or print history.
+
+## Update an existing container
+
+After changes are merged or pushed to `codex/proxmox`, run this in the **Proxmox node's root shell** (replace `151` with your CT ID):
+
+```bash
+pct exec 151 -- bash -c 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/install/update.sh | bash'
+```
+
+The helper resolves the branch to a commit, checks that no broadcast is live, stages dependencies, saves the previous application files, restarts BBStreamer, and checks the dashboard and BambuBoard. It restores the previous files if the update fails. The printed rollback directory remains in the guest. It updates BBStreamer code, UI, and bundled custom widgets while keeping `/var/lib/bbstreamer` and `/etc/bbstreamer` intact. It does not change the pinned upstream BambuBoard release, Node.js runtime, Chromium, FFmpeg, or the container OS. For those changes, use a dedicated upgrade procedure and take a Proxmox container backup first.
+
 ## Validation
 
-The development branch has been tested with a simulated Proxmox CLI and a Linux controller running under Ubuntu WSL. Real LXC provisioning, hardware passthrough, and YouTube delivery from Proxmox still need host testing.
+CT 151 has passed installation, dashboard, Chromium, and encoder checks on Proxmox. Hardware passthrough and YouTube delivery from Proxmox still need end-to-end testing.

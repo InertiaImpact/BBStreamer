@@ -82,6 +82,9 @@ async function settings() {
   configRevision = data.revision;
   signInOnHost = data.signInOnHost;
   googleSaved = data.saved.google;
+  byId('board-backup-scope').querySelector('[value="full"]').disabled = signInOnHost;
+  if (signInOnHost && byId('board-backup-scope').value === 'full') byId('board-backup-scope').value = 'appearance';
+  byId('board-backup-local-note').hidden = !signInOnHost;
   byId('youtube-signin-location').hidden = !data.signInOnHost;
   byId('youtube-connect').textContent = googleSaved ? 'Reconnect YouTube' : 'Connect YouTube';
   for (const key of Object.keys(config)) {
@@ -267,6 +270,52 @@ for (const [id, mode] of [['automation-run', 'running'], ['automation-pause', 'p
 byId('add-printer').addEventListener('click', () => {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   addPrinterEditor(id).focus();
+});
+
+byId('board-backup-download').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const scope = byId('board-backup-scope').value;
+  button.disabled = true;
+  try {
+    const { backup } = await api('board/backup', { scope });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `BambuBoard-${scope}-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notice(`${scope === 'full' ? 'Full BambuBoard' : 'Overlay appearance'} backup downloaded.`);
+  } catch (error) { notice(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+byId('board-backup-restore').addEventListener('click', async event => {
+  const file = byId('board-backup-file').files[0];
+  if (!file || file.size > 5 * 1024 * 1024) {
+    notice('Choose a BambuBoard backup JSON file under 5 MB.', true);
+    return;
+  }
+  let backup;
+  try { backup = JSON.parse(await file.text()); }
+  catch { notice('The backup file is not valid JSON.', true); return; }
+  if (!['appearance', 'full'].includes(backup?.scope)) {
+    notice('Choose a BBStreamer BambuBoard backup file.', true);
+    return;
+  }
+  if (backup.scope === 'full' && signInOnHost) {
+    notice('Open the local dashboard or SSH tunnel to restore printer credentials.', true);
+    return;
+  }
+  if (!window.confirm(`Restore ${backup.scope === 'full' ? 'the overlay and BambuBoard printer settings' : 'the overlay appearance'} from ${file.name}? Matching saved scenes and the published layout will be replaced.`)) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api('board/restore', { backup });
+    byId('board-backup-file').value = '';
+    notice(`BambuBoard ${result.scope === 'full' ? 'settings and appearance' : 'appearance'} restored. ${result.scenes} saved scenes included.`);
+    await refresh();
+  } catch (error) { notice(error.message, true); }
+  finally { button.disabled = false; }
 });
 
 form.addEventListener('submit', async event => {
