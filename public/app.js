@@ -355,6 +355,7 @@ byId('youtube-connect').addEventListener('click', async event => {
     try { if (file) client = JSON.parse(await file.text()); }
     catch { throw new Error('The OAuth client file is not valid JSON.'); }
     const result = await api('youtube/connect', { client });
+    byId('youtube-remote-finish').hidden = !result.copyCallback;
     if (result.openedOnHost) notice('Finish Google sign-in in the browser on the BBStreamer PC.');
     else {
       notice('Open Google sign-in in your browser: ');
@@ -366,6 +367,19 @@ byId('youtube-connect').addEventListener('click', async event => {
       byId('notice').append(link);
       window.open(result.url, '_blank', 'noopener,noreferrer');
     }
+  } catch (error) { notice(error.message, true); }
+  finally { button.disabled = false; }
+});
+
+byId('youtube-finish').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await api('youtube/finish-remote', { url: byId('youtube-callback-url').value.trim() });
+    byId('youtube-callback-url').value = '';
+    byId('youtube-remote-finish').hidden = true;
+    await settings(); await refresh();
+    notice(`YouTube connected to ${result.channel}.`);
   } catch (error) { notice(error.message, true); }
   finally { button.disabled = false; }
 });

@@ -259,13 +259,25 @@ async function main() {
         if (path === '/api/youtube/connect') {
           const client = body.client ? oauthClient(body.client) : store.credentials.google?.client;
           if (!client) throw new InputError('Choose the Google OAuth Desktop client JSON file.');
-          const url = login.start(client, origin + '/oauth/callback');
-          if (binding) {
+          const remoteLinux = binding && linux;
+          const url = login.start(client, remoteLinux ? 'http://127.0.0.1:49185/oauth/callback' : origin + '/oauth/callback');
+          if (binding && !linux) {
             openBrowser(url);
             send(200, { openedOnHost: true });
           } else {
-            send(200, { url });
+            send(200, { url, copyCallback: Boolean(remoteLinux) });
           }
+          return;
+        }
+        if (path === '/api/youtube/finish-remote') {
+          if (!binding || !linux || typeof body.url !== 'string' || body.url.length > 8192) throw new InputError('Start remote Google sign-in again.');
+          let callback;
+          try { callback = new URL(body.url); } catch { throw new InputError('Paste the complete address from the browser after Google sign-in.'); }
+          if (callback.origin !== 'http://127.0.0.1:49185' || callback.pathname !== '/oauth/callback') throw new InputError('Paste the complete address from the browser after Google sign-in.');
+          const channel = await login.finish(callback.searchParams);
+          controller.log(`YouTube connected · ${channel.name}`);
+          controller.applyConfig(controller.config);
+          send(200, { ok: true, channel: channel.name });
           return;
         }
         if (path === '/api/discord/check') {

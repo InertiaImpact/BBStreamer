@@ -67,7 +67,12 @@
                   <input type="file" id="oauth-file" accept=".json,application/json">
                 </label>
                 <button type="button" id="youtube-connect">Connect YouTube</button>
-                <small id="youtube-signin-location" hidden>Google sign-in opens in the browser on the BBStreamer PC.</small>
+                <small id="youtube-signin-location" hidden>Sign in with Google on this device, then paste the final browser address below.</small>
+                <div id="youtube-remote-finish" hidden>
+                  <p>After Google sign-in, the browser may say it cannot connect. Copy its full address and paste it here to finish.</p>
+                  <label>Address after Google sign-in<input id="youtube-callback-url" type="text" autocomplete="off" placeholder="http://127.0.0.1:49185/oauth/callback?..." maxlength="8192"></label>
+                  <button type="button" id="youtube-finish">Finish YouTube sign-in</button>
+                </div>
                 <label>Broadcast visibility
                   <select name="privacy"><option value="unlisted">Unlisted</option><option value="private">Private</option><option value="public">Public</option></select>
                 </label>
