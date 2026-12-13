@@ -4,7 +4,7 @@ const fields = form.elements;
 const cards = new Map();
 const printerFields = new Map();
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-let config, csrf, snapshot, googleSaved, signInOnHost, configRevision;
+let config, csrf, snapshot, googleSaved, signInOnHost, configRevision, remoteBoard;
 let polling = false;
 let previewRun = 0;
 
@@ -81,6 +81,7 @@ async function settings() {
   csrf = data.csrf;
   configRevision = data.revision;
   signInOnHost = data.signInOnHost;
+  remoteBoard = data.remoteBoard;
   googleSaved = data.saved.google;
   byId('board-backup-scope').querySelector('[value="full"]').disabled = signInOnHost;
   if (signInOnHost && byId('board-backup-scope').value === 'full') byId('board-backup-scope').value = 'appearance';
@@ -187,7 +188,7 @@ function draw(state) {
     watch.hidden = !job?.liveAt || !url;
     if (url) watch.href = url;
     const host = overlay && new URL(overlay).hostname;
-    const hostOnly = signInOnHost && (['localhost', '[::1]'].includes(host) || /^127\./.test(host));
+    const hostOnly = signInOnHost && !remoteBoard && (['localhost', '[::1]'].includes(host) || /^127\./.test(host));
     const base = '/api/overlay?printer=' + encodeURIComponent(id);
     const openLink = card.querySelector('.overlay-link');
     openLink.href = base + '&action=open';

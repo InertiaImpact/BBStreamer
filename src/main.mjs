@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { createWriteStream, existsSync, renameSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -85,7 +85,7 @@ async function main() {
   }
   const log = createWriteStream(logFile, { flags: 'a' });
   log.on('error', () => console.error('BBStreamer could not write its local log.'));
-  let controller, server, lanServer, nativeBoard, close;
+  let controller, server, lanServer, boardLanServer, nativeBoard, close;
   try {
     const caFile = await trustBundle(directory);
     const login = new GoogleLogin(store);
@@ -162,7 +162,7 @@ async function main() {
         }
         if (request.method === 'GET' && path === '/api/config') {
           send(200, {
-            application: 'BBStreamer', config: controller.config, csrf, signInOnHost: Boolean(binding), revision: configRevision,
+            application: 'BBStreamer', config: controller.config, csrf, signInOnHost: Boolean(binding), remoteBoard: Boolean(binding && linux && nativeBoard.port), revision: configRevision,
             saved: {
               printers: Object.fromEntries(Object.keys(controller.config.printers).map(id => [id, Boolean(store.credentials.printers?.[id])])),
               discord: Boolean(store.credentials.discordToken), google: Boolean(store.credentials.google),
@@ -173,7 +173,10 @@ async function main() {
         if (request.method === 'GET' && path === '/api/overlay') {
           const address = overlayAddress(controller.config.printers, url.searchParams.get('printer'), url.searchParams.get('action'));
           if (binding && isLoopback(address)) {
-            throw new InputError('Use Preview capture from this device or open the overlay on the BBStreamer PC.');
+            if (!linux || Number(address.port) !== nativeBoard.port) throw new InputError('This overlay is only available on the BBStreamer host.');
+            address.hostname = binding.address;
+            response.writeHead(303, { Location: address.href }).end();
+            return;
           }
           await checkOverlay(address);
           response.writeHead(303, { Location: address.href }).end();
@@ -304,11 +307,33 @@ async function main() {
         const lanOrigin = `http://${binding.address}:${port}`;
         lanServer = makeServer(binding, lanOrigin);
         await listen(lanServer, binding.address);
+        if (linux && nativeBoard.port) {
+          const boardOrigin = `http://${binding.address}:${nativeBoard.port}`;
+          boardLanServer = createServer((req, res) => {
+            if (!binding.includes(req.socket.remoteAddress) || req.headers.host !== new URL(boardOrigin).host ||
+                (req.headers.origin && req.headers.origin !== boardOrigin)) {
+              res.writeHead(403).end('Forbidden'); return;
+            }
+            const headers = { ...req.headers, host: `127.0.0.1:${nativeBoard.port}` };
+            if (headers.origin) headers.origin = `http://127.0.0.1:${nativeBoard.port}`;
+            const upstream = httpRequest({ hostname: '127.0.0.1', port: nativeBoard.port, path: req.url, method: req.method, headers }, reply => {
+              const out = { ...reply.headers };
+              if (out.location) out.location = out.location.replace(`http://127.0.0.1:${nativeBoard.port}`, boardOrigin);
+              if (out['access-control-allow-origin']) out['access-control-allow-origin'] = boardOrigin;
+              res.writeHead(reply.statusCode, out); reply.pipe(res);
+            });
+            upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('BambuBoard unavailable'); });
+            req.pipe(upstream);
+          });
+          await new Promise((resolve, reject) => { boardLanServer.once('error', reject); boardLanServer.listen(nativeBoard.port, binding.address, resolve); });
+        }
         if (lanOption) store.set('lanAddress', binding.address);
         controller.log(`Wi-Fi dashboard available at ${lanOrigin}`);
       } catch (error) {
         lanServer?.close();
         lanServer = null;
+        boardLanServer?.close();
+        boardLanServer = null;
         controller.log(`Wi-Fi dashboard · ${error.message}`);
         if (lanOption) console.error(error.message);
       }
@@ -322,10 +347,12 @@ async function main() {
       closing = true;
       server.close();
       lanServer?.close();
+      boardLanServer?.close();
       await controller.close();
       await nativeBoard.close();
       server.closeAllConnections();
       lanServer?.closeAllConnections();
+      boardLanServer?.closeAllConnections();
       store.close();
       log.end();
     };
@@ -334,6 +361,7 @@ async function main() {
   } catch (error) {
     server?.close();
     lanServer?.close();
+    boardLanServer?.close();
     await controller?.close();
     await nativeBoard?.close();
     store.close();
