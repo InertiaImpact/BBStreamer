@@ -10,10 +10,14 @@ npm=$app/node/bin/npm
   fail 'Run this as root inside an installed BBStreamer container.'
 for tool in curl tar systemctl; do command -v "$tool" >/dev/null || fail "Missing $tool."; done
 
-state=$(curl -fsS --max-time 5 http://127.0.0.1:8085/api/state) || fail 'The controller is unavailable.'
-active=$(printf '%s' "$state" | "$node" -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).streamCount))')
-[[ $active =~ ^[0-9]+$ ]] || fail 'Could not read the active stream count.'
-((active == 0)) || fail 'A broadcast is live. Update after it finishes.'
+check_idle() {
+  local state active
+  state=$(curl -fsS --max-time 5 http://127.0.0.1:8085/api/state) || fail 'The controller is unavailable.'
+  active=$(printf '%s' "$state" | "$node" -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).streamCount))')
+  [[ $active =~ ^[0-9]+$ ]] || fail 'Could not read the active stream count.'
+  ((active == 0)) || fail 'A broadcast is live. Update after it finishes.'
+}
+check_idle
 
 metadata=$(curl -fsSL --retry 3 https://api.github.com/repos/InertiaImpact/BBStreamer/commits/codex%2Fproxmox) ||
   fail 'Could not read the latest development revision.'
@@ -58,6 +62,7 @@ PATH="$app/node/bin:$PATH" "$npm" ci --prefix "$stage" --omit=dev --ignore-scrip
 for item in "${items[@]}"; do cp -a -- "$app/$item" "$backup/$item"; done
 [[ ! -f $app/revision ]] || cp -a "$app/revision" "$backup/revision"
 
+check_idle
 systemctl stop bbstreamer
 stopped=yes
 for item in "${items[@]}"; do

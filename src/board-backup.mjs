@@ -33,7 +33,7 @@ export function validateBoardBackup(backup) {
     throw new InputError('Choose a BBStreamer BambuBoard backup file.');
   }
   const files = Object.entries(backup.files);
-  if (!files.some(([name]) => name === 'active-scene.json') ||
+  if ((backup.scope === 'appearance' && !files.some(([name]) => name === 'active-scene.json')) ||
       (backup.scope === 'full') !== files.some(([name]) => name === 'config.json') ||
       files.filter(([name]) => name.startsWith('scenes/')).length > MAX_SCENES) {
     throw new InputError('The BambuBoard backup is incomplete or contains too many scenes.');
@@ -73,6 +73,7 @@ export async function exportBoardBackup(data, scope) {
       bytes += Buffer.byteLength(text);
       if (bytes > MAX_TOTAL) throw new InputError('The BambuBoard backup is too large.');
     } catch (error) {
+      if (error.code === 'ENOENT' && name === 'active-scene.json' && scope === 'full') continue;
       if (error.code === 'ENOENT' && name === 'active-scene.json') {
         throw new InputError('Publish a BambuBoard scene before backing up its appearance.');
       }

@@ -32,3 +32,13 @@ test('restore rejects unsupported paths and incomplete backups', () => {
   assert.throws(() => validateBoardBackup({ ...base, files: { ...base.files, 'scenes/../outside.json': {} } }), /unsupported file name/);
   assert.throws(() => validateBoardBackup({ ...base, scope: 'full' }), /incomplete/);
 });
+
+test('full backup can preserve printer setup before the first scene is published', async () => {
+  const data = await mkdtemp(join(tmpdir(), 'bbstreamer-board-'));
+  try {
+    await writeFile(join(data, 'config.json'), JSON.stringify({ printer: { name: 'H2C' } }));
+    const backup = await exportBoardBackup(data, 'full');
+    assert.deepEqual(Object.keys(backup.files), ['config.json']);
+    await restoreBoardBackup(data, backup);
+  } finally { await rm(data, { recursive: true, force: true }); }
+});
