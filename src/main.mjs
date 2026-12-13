@@ -283,7 +283,7 @@ async function main() {
     if (lanAddress === 'off') store.set('lanAddress', null);
     else if (lanAddress) {
       try {
-        const binding = lanBinding(lanAddress);
+        const binding = lanBinding(lanAddress, undefined, process.env.BBSTREAMER_LAN_ALLOWED_CIDRS);
         const lanOrigin = `http://${binding.address}:${port}`;
         lanServer = makeServer(binding, lanOrigin);
         await listen(lanServer, binding.address);

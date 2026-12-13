@@ -30,7 +30,7 @@ usermod -aG video bbstreamer
 install -d -m 0700 /etc/bbstreamer
 (umask 077 && set -C && head -c 32 /dev/urandom > /etc/bbstreamer/vault.key)
 if [[ $lan == yes ]]; then
-  echo BBSTREAMER_LAN_INTERFACE=eth0 > /etc/bbstreamer/settings
+  printf 'BBSTREAMER_LAN_INTERFACE=eth0\nBBSTREAMER_LAN_ALLOWED_CIDRS=10.0.0.0/8\n' > /etc/bbstreamer/settings
 fi
 install -d -m 0700 -o bbstreamer -g bbstreamer /var/lib/bbstreamer "$runtime" "$runtime/h2c"
 echo '{"port":8081}' > "$runtime/native-board.json"
