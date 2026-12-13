@@ -62,7 +62,9 @@ Match User bbtunnel
     MaxSessions 0
 EOF
 fi
-systemctl enable --now ssh
+systemctl enable ssh
+install -d -m 0755 /run/sshd
 sshd -t
-systemctl reload ssh
+systemctl restart ssh
+systemctl is-active --quiet ssh
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
