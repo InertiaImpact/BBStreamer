@@ -9,3 +9,4 @@ dist-fixed/
 *.sqlite-*
 oauth-client*.json
 client_secret*.json
+vault.key

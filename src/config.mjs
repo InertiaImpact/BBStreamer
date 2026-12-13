@@ -160,6 +160,12 @@ export function browserBinary(override) {
   if (process.env.BBSTREAMER_BROWSER_BIN && existsSync(process.env.BBSTREAMER_BROWSER_BIN)) {
     return process.env.BBSTREAMER_BROWSER_BIN;
   }
+  if (process.platform === 'linux') {
+    for (const file of ['/usr/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium-browser']) {
+      if (existsSync(file)) return file;
+    }
+    throw new Error('Install Chromium or set BBSTREAMER_BROWSER_BIN.');
+  }
   for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]) {
     if (!root) continue;
     for (const suffix of ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe', 'Chromium/Application/chrome.exe']) {

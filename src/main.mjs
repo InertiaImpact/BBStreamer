@@ -11,6 +11,7 @@ import { Discord, GoogleLogin, ServiceError, YouTube, oauthClient } from './inte
 import { lanBinding } from './lan.mjs';
 import { lowerPriority, trustBundle } from './media.mjs';
 import { Store } from './store.mjs';
+import { linuxVault } from './linux-vault.mjs';
 import { NativeBoard } from './native-board.mjs';
 
 const argument = name => {
@@ -19,6 +20,9 @@ const argument = name => {
 };
 
 function openBrowser(url) {
+  if (process.platform === 'linux') {
+    throw new InputError('Open the dashboard through an SSH tunnel to use your local browser.');
+  }
   const opener = spawn('explorer.exe', [url], { stdio: 'ignore', windowsHide: false });
   opener.on('error', () => {});
   opener.unref();
@@ -60,8 +64,11 @@ async function readBody(request) {
 }
 
 async function main() {
-  if (process.platform !== 'win32') throw new Error('BBStreamer runs on Windows.');
-  const directory = resolve(argument('--data-dir') || join(process.env.LOCALAPPDATA, 'BBStreamer'));
+  const linux = process.platform === 'linux';
+  if (!linux && process.platform !== 'win32') throw new Error('BBStreamer requires Windows or Linux.');
+  if (linux) process.umask(0o077);
+  const directory = resolve(argument('--data-dir') ||
+    (linux ? '/var/lib/bbstreamer' : join(process.env.LOCALAPPDATA, 'BBStreamer')));
   const port = Number(argument('--port') ?? 8085);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Choose a local port from 1024 to 65535.');
   const origin = `http://127.0.0.1:${port}`;
@@ -70,7 +77,7 @@ async function main() {
     throw new Error('Enter a private IPv4 address or off after --lan-address.');
   }
   const logFile = join(directory, 'bbstreamer.log');
-  const store = new Store(directory);
+  const store = new Store(directory, linux ? linuxVault() : undefined);
   if (existsSync(logFile) && statSync(logFile).size > 1024 * 1024) {
     renameSync(logFile, join(directory, 'bbstreamer.previous.log'));
   }
@@ -286,7 +293,7 @@ async function main() {
     }
     controller.log(`BBStreamer is ready at ${origin}`);
     console.log(`BBStreamer is ready at ${origin}`);
-    if (process.argv.includes('--open')) openBrowser(origin);
+    if (!linux && process.argv.includes('--open')) openBrowser(origin);
     let closing = false;
     close = async () => {
       if (closing) return;

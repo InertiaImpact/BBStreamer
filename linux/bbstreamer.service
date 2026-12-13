@@ -1,0 +1,23 @@
+[Unit]
+Description=BBStreamer print controller
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=bbstreamer
+Group=bbstreamer
+WorkingDirectory=/opt/bbstreamer
+StateDirectory=bbstreamer
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=vault.key:/etc/bbstreamer/vault.key
+Environment=BBSTREAMER_RUNTIME_DIR=/var/lib/bbstreamer/overlay-runtime
+ExecStart=/usr/bin/env node /opt/bbstreamer/src/main.mjs
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
