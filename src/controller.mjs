@@ -39,6 +39,7 @@ export class Controller {
     this.retries = new Map();
     this.nextYouTubePoll = new Map();
     this.avoidEncoders = new Map();
+    this.directFailures = new Set();
     this.events = store.activity();
   }
 
@@ -339,7 +340,13 @@ export class Controller {
     try {
       const encoder = await this.media.encoders.choose(config, profile, this.avoidEncoders.get(job.id));
       this.assertRunning(job, session);
-      session.overlay = await this.media.openOverlay(config, config.overlay, profile, session.abort.signal);
+      const printer = config.printers[job.printer];
+      const code = this.store.credentials.printers?.[job.printer];
+      const direct = process.platform === 'linux' && profile.fps === 30 &&
+        job.printer === 'h2c' && overlay === 'http://127.0.0.1:8081/live' &&
+        printer.host && code && !this.directFailures.has(job.id);
+      const camera = direct ? { host: printer.host, code } : null;
+      session.overlay = await this.media.openOverlay(config, config.overlay, profile, session.abort.signal, camera);
       this.assertRunning(job, session);
       const key = `ingest:${job.channelId}:${job.printer}`;
       let installation = this.store.get('installation');
@@ -371,9 +378,13 @@ export class Controller {
       const info = await session.overlay.inspect();
       this.assertRunning(job, session);
       session.media = this.media.encode({
-        overlay: session.overlay, config, profile, encoder, destination, caFile: this.caFile,
+        overlay: session.overlay, config, profile, encoder, destination, caFile: this.caFile, camera,
         onError: error => {
           if (this.closed || this.sessions.get(job.id) !== session || session.stopping) return;
+          if (session.overlay.direct) {
+            this.directFailures.add(job.id);
+            this.log('Direct video interrupted. Retrying with browser capture.');
+          }
           if (error.fallback && config.encoder === 'auto') {
             const avoid = this.avoidEncoders.get(job.id) ?? new Set();
             avoid.add(encoder);
@@ -563,7 +574,10 @@ export class Controller {
       }
     }
     this.store.patchJob(job.id, { discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
-    if (job.endedAt) this.snapshots.delete(job.id);
+    if (job.endedAt) {
+      this.snapshots.delete(job.id);
+      this.directFailures.delete(job.id);
+    }
   }
 
   async reuseRetryAnnouncement(job, bot, token) {

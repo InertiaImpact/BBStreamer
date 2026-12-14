@@ -83,7 +83,7 @@ function render(model, rotating) {
   let last=0, dirty=true;
   function draw(time) {
     if(rotating) requestAnimationFrame(draw);
-    if(document.hidden || !canvas.clientWidth || !canvas.clientHeight || (rotating && time-last<100)) return;
+    if(document.hidden || !canvas.clientWidth || !canvas.clientHeight || (rotating && time-last<(window.bbStreamOverlay ? 250 : 100))) return;
     last=time;
     const width=canvas.clientWidth,height=canvas.clientHeight,ratio=width/height;
     if(dirty || canvas.width!==width || canvas.height!==height) {

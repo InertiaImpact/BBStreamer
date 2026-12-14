@@ -104,7 +104,24 @@ const inspectScene = `(() => {
   };
 })()`;
 
-export async function openOverlay(config, overlay, profile, signal) {
+// Only replace an opaque camera covering the entire viewport. Items below
+// it would otherwise obscure the native camera when composited by FFmpeg.
+function separateCamera() {
+  const stage = document.getElementById('stage');
+  const cameras = stage.querySelectorAll('iframe[src*="/widgets/camera/"]');
+  if (cameras.length !== 1) return null;
+  const item = cameras[0].closest('.live-item');
+  const rect = item.getBoundingClientRect();
+  if (item.style.transform || item.style.clipPath || item.style.mixBlendMode ||
+      Math.abs(rect.x) > 0.5 || Math.abs(rect.y) > 0.5 ||
+      rect.width < innerWidth - 0.5 || rect.height < innerHeight - 0.5 ||
+      rect.width > innerWidth * 2 || rect.height > innerHeight * 2) return null;
+  for (let el = item; el; el = el.previousElementSibling) el.style.visibility = 'hidden';
+  item.dataset.direct = '1';
+  return { width: Math.round(rect.width / 2) * 2, height: Math.round(rect.height / 2) * 2 };
+}
+
+export async function openOverlay(config, overlay, profile, signal, camera = null) {
   const binary = browserBinary(config.chromium);
   const directory = await mkdtemp(join(tmpdir(), 'bbstreamer-browser-'));
   let browser;
@@ -133,14 +150,24 @@ export async function openOverlay(config, overlay, profile, signal) {
     await send('Emulation.setDeviceMetricsOverride', {
       width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: false,
     });
-    const navigation = await send('Page.navigate', { url: overlay }, 12000);
+    const targetUrl = new URL(overlay);
+    if (camera) {
+      targetUrl.searchParams.set('transparent', '1');
+      await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+      await send('Network.enable');
+      await send('Network.setBlockedURLs', { urls: ['*/widgets/camera/*'] });
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.bbStreamOverlay = true' });
+    }
+    const navigation = await send('Page.navigate', { url: targetUrl.href }, 12000);
     if (navigation.errorText === 'net::ERR_CONNECTION_REFUSED') {
       throw new Error(`BambuBoard is unreachable at ${overlay}. Start BambuBoard on that address or update the /live URL in Settings.`);
     }
     if (navigation.errorText) throw new Error(`Could not open ${overlay} from the BBStreamer PC. Check that BambuBoard is running and the /live URL is correct.`);
     const expected = new URL(overlay);
+    let direct;
     const inspect = async () => {
       const { result } = await send('Runtime.evaluate', { expression: inspectScene, returnByValue: true });
+      if (direct && result.value) result.value.camera = 'Direct';
       return result.value;
     };
     let status;
@@ -154,14 +181,28 @@ export async function openOverlay(config, overlay, profile, signal) {
     if (!status?.scene || status.url !== expected.origin + expected.pathname) {
       throw new Error('BambuBoard has no renderable /live scene. Complete its printer setup and publish a layout.');
     }
+    if (camera) {
+      const { result } = await send('Runtime.evaluate', { expression: `(${separateCamera})()`, returnByValue: true });
+      direct = result.value;
+      if (!direct) {
+        await stop();
+        return openOverlay(config, overlay, profile, signal);
+      }
+    }
     const frame = async () => {
-      const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 76, fromSurface: true, captureBeyondViewport: false });
+      if (direct) {
+        const { result } = await send('Runtime.evaluate', { expression: '!!document.querySelector("#stage .live-item[data-direct]")' });
+        if (!result.value) throw new Error('Published camera layout changed.');
+      }
+      const format = direct ? { format: 'png', optimizeForSpeed: true } : { format: 'jpeg', quality: 76 };
+      const { data } = await send('Page.captureScreenshot', { ...format, fromSurface: true, captureBeyondViewport: false });
       if (!data) throw new Error('Chromium returned an empty overlay frame.');
       return Buffer.from(data, 'base64');
     };
-    return { stop, inspect, frame, first: await frame() };
+    return { stop, inspect, frame, direct, first: await frame() };
   } catch (error) {
     await stop();
+    if (camera && !signal?.aborted) return openOverlay(config, overlay, profile, signal);
     throw error;
   }
 }
@@ -215,20 +256,39 @@ export class Encoders {
   clear() { this.cache.clear(); }
 }
 
-export function ffmpegArgs(profile, encoder, destination, caFile) {
+const overlayRate = 4;
+
+export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera) {
   const { width, height, fps } = profile;
-  const args = [
-    '-hide_banner', '-loglevel', 'warning', '-nostats', '-stats_period', '1', '-progress', 'pipe:1',
-    '-filter_threads', '1', '-probesize', '32', '-analyzeduration', '0', '-thread_queue_size', '4', '-threads', '1',
+  const video = direct ? [
+    '-f', 'image2pipe', '-vcodec', 'png', '-framerate', String(overlayRate), '-i', 'pipe:0',
+    '-rtsp_transport', 'tcp', '-timeout', '10000000', '-threads', '2', '-thread_queue_size', '16',
+    '-i', `rtsps://bblp:${encodeURIComponent(camera.code)}@${camera.host}:322/streaming/live/1`,
+    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+    '-filter_complex_threads', '2', '-filter_complex',
+    `[1:v]setpts=PTS-STARTPTS,scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
+    `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
+    '[0:v]format=yuva420p[ui];[cam][ui]overlay=shortest=1,split=2[out][copy];' +
+    `[copy]select='not(mod(n,${fps * 5}))'[still]`,
+    '-map', '[out]', '-map', '2:a:0',
+  ] : [
     '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
     '-map', '0:v:0', '-map', '1:a:0',
     '-vf', `scale=${width}:${height}:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p`,
+  ];
+  const args = [
+    '-hide_banner', '-loglevel', 'warning', '-nostats', '-stats_period', '1', '-progress', 'pipe:1',
+    '-filter_threads', '1', '-probesize', '32', '-analyzeduration', '0', '-thread_queue_size', '4', '-threads', '1',
+    ...video,
     ...videoArgs(profile, encoder),
     '-c:a', 'aac', '-b:a', '128k', '-shortest', '-flush_packets', '1',
   ];
   if (destination.startsWith('rtmps:')) args.push('-rw_timeout', '15000000', '-tls_verify', '1', '-ca_file', caFile);
-  return [...args, '-flvflags', 'no_duration_filesize', '-f', 'flv', destination];
+  if (destination === '/dev/null') args.push('-y');
+  args.push('-flvflags', 'no_duration_filesize', '-f', 'flv', destination);
+  if (direct) args.push('-map', '[still]', '-fps_mode', 'passthrough', '-c:v', 'mjpeg', '-threads', '1', '-q:v', '4', '-f', 'image2pipe', 'pipe:3');
+  return args;
 }
 
 export async function trustBundle(directory) {
@@ -257,9 +317,11 @@ function ffmpegError(stderr, encoder) {
   return new MediaError(`FFmpeg exited while using ${encoder}. Check encoder settings and available resources.`);
 }
 
-export function encode({ overlay, config, profile, encoder, destination, caFile, onError }) {
-  const child = spawn(config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile), {
-    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+export function encode({ overlay, config, profile, encoder, destination, caFile, onError, camera }) {
+  const { direct } = overlay;
+  const pipeRate = direct ? overlayRate : profile.fps;
+  const child = spawn(config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile, direct, camera), {
+    windowsHide: true, stdio: direct ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
   });
   const metrics = { encoder, frames: 0, fps: 0, captureFps: 0, speed: 0 };
   let stopped = false;
@@ -268,6 +330,22 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   let stderr = '';
   let progress = '';
   let lastFrame = overlay.first;
+  let snapshot;
+  if (direct) {
+    metrics.direct = true;
+    let partial = Buffer.alloc(0);
+    const endMarker = Buffer.from([255, 217]);
+    child.stdio[3].on('data', chunk => {
+      partial = Buffer.concat([partial, chunk]);
+      let end;
+      while ((end = partial.indexOf(endMarker)) >= 0) {
+        if (partial[0] === 255 && partial[1] === 216) snapshot = partial.subarray(0, end + 2);
+        partial = partial.subarray(end + 2);
+      }
+      if (partial.length > 8 * 1024 * 1024) partial = Buffer.alloc(0);
+    });
+    child.stdio[3].on('error', () => {});
+  }
   let lastOutput = Date.now();
   let frameCount = 0;
   let sampleAt = Date.now();
@@ -308,7 +386,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     } catch {
       fail(new MediaError('Chromium stopped capturing the BambuBoard overlay.'));
     }
-    if (!stopped && !failure) timeout = setTimeout(capture, Math.max(0, 1000 / profile.captureFps - (Date.now() - startedAt)));
+    if (!stopped && !failure) timeout = setTimeout(capture, Math.max(0, 1000 / pipeRate - (Date.now() - startedAt)));
   };
   const streamStart = Date.now();
   let sent = 0;
@@ -316,14 +394,14 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     if (stopped || failure) return;
     if (!child.stdin.destroyed && !child.stdin.writableNeedDrain) {
       // Catch up a few frames after short pipe stalls without buffering a growing queue.
-      const expected = Math.floor((Date.now() - streamStart) * profile.fps / 1000) + 1;
+      const expected = Math.floor((Date.now() - streamStart) * pipeRate / 1000) + 1;
       for (let count = 0; count < 3 && sent < expected && !child.stdin.writableNeedDrain; count++, sent++) {
         child.stdin.write(lastFrame);
       }
     }
   };
   sendFrame();
-  ticker = setInterval(sendFrame, 1000 / profile.fps);
+  ticker = setInterval(sendFrame, 1000 / pipeRate);
   timeout = setTimeout(capture, 0);
   health = setInterval(async () => {
     if (stopped || failure) return;
@@ -360,7 +438,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     })();
     return stopping;
   }
-  return { metrics, stop, snapshot: () => lastFrame };
+  return { metrics, stop, snapshot: () => direct ? snapshot : lastFrame };
 }
 
 export async function previewOverlay(config, printer, signal) {

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { ffmpegArgs } from '../src/media.mjs';
+
+const profile = { width: 320, height: 180, bitrate: 500, fps: 30 };
+const direct = { width: 320, height: 206 };
+const camera = { host: 'printer.invalid', code: 'a@b' };
+
+test('direct capture isolates the low-rate overlay from the output rate', () => {
+  const args = ffmpegArgs(profile, 'libx264', '-', null, direct, camera);
+  assert.equal(args[args.indexOf('-framerate')+1], '4');
+  assert.ok(args.includes('rtsps://bblp:a%40b@printer.invalid:322/streaming/live/1'));
+  assert.match(args[args.indexOf('-filter_complex')+1], /fps=30/);
+  const legacy = ffmpegArgs(profile, 'libx264', '-', null);
+  assert.ok(legacy.includes('mjpeg'));
+  assert.ok(!legacy.includes('pipe:3'));
+});
+
+test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
+  const run = (args, options) => spawnSync('ffmpeg', args, {timeout: 10000, ...options});
+  if (run(['-version']).error?.code === 'ENOENT') return t.skip('Requires FFmpeg');
+  const png = run(['-v','error','-f','lavfi','-i','color=black@0:size=320x180,format=rgba,drawbox=w=80:h=180:color=red:t=fill:replace=1','-frames:v','1','-c:v','png','-f','image2pipe','-']);
+  assert.equal(png.status, 0, png.stderr.toString());
+  const folder = mkdtempSync(join(tmpdir(), 'bb-test-'));
+  t.after(() => rmSync(folder, {recursive:true,force:true}));
+  const output = join(folder, 'video.flv');
+  const jpeg = join(folder, 'still.jpg');
+  const args = ffmpegArgs(profile, 'libx264', output, null, direct, camera);
+  args[args.indexOf('pipe:3')] = jpeg;
+  const start = args.indexOf('-rtsp_transport');
+  args.splice(start, args.indexOf('-i', start)+2-start, '-f','lavfi','-i','color=blue:size=420x270:rate=30:duration=2');
+  const result = run(args, { input: Buffer.concat(Array(9).fill(png.stdout)) });
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(readFileSync(output).subarray(0,3).toString(), 'FLV');
+  assert.match(result.stdout.toString(), /frame=60\b/);
+  const still = run(['-v','error','-i',jpeg,'-pix_fmt','rgb24','-f','rawvideo','-']);
+  assert.equal(still.status, 0);
+  assert.ok(still.stdout[3*(90*320+55)] > 200);
+  assert.ok(still.stdout[3*(90*320+160)+2] > 200);
+});

@@ -78,7 +78,7 @@ try {
   const drawModel = outlinedModel(preview.renderer);
   function animate(time) {
     requestAnimationFrame(animate);
-    if (!currentJob || document.hidden || time - lastDraw < 66) return;
+    if (!currentJob || document.hidden || time - lastDraw < (window.bbStreamOverlay ? 250 : 66)) return;
     lastDraw = time;
     const angle = time * 0.00018;
     preview.camera.position.set(center.x + Math.sin(angle) * radius, center.y + radius * 0.55, center.z + Math.cos(angle) * radius);
