@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { constants, setPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -98,6 +99,7 @@ const inspectScene = `(() => {
     toolpathOverlay.textContent.trim() === 'Waiting for print…';
   return {
     url: location.origin + location.pathname, scene,
+    wallJob: widget('rotating-model')?.dataset.wallJob || '',
     camera: !camera ? 'Absent from scene' : cameraStarted && cameraOverlay && !cameraOverlay.classList.contains('show') ? 'Ready' : 'Waiting for camera',
     toolpath: !toolpath ? 'Absent from scene' : toolpathCanvas && toolpathOverlay?.style.display === 'none' && toolpathCanvas.style.visibility !== 'hidden'
       ? 'Rendering' : waitingForPrint ? 'Waiting for print' : 'Waiting for G-code or WebGL'
@@ -118,7 +120,21 @@ function separateCamera() {
       rect.width > innerWidth * 2 || rect.height > innerHeight * 2) return null;
   for (let el = item; el; el = el.previousElementSibling) el.style.visibility = 'hidden';
   item.dataset.direct = '1';
-  return { width: Math.round(rect.width / 2) * 2, height: Math.round(rect.height / 2) * 2 };
+  const camera = { width: Math.round(rect.width / 2) * 2, height: Math.round(rect.height / 2) * 2 };
+  const models = stage.querySelectorAll('iframe[src*="/widgets/rotating-model/"]');
+  if (models.length === 1) {
+    const frame = models[0], wrap = frame.closest('.live-item');
+    const box = frame.getBoundingClientRect();
+    const even = value => Math.round(value / 2) * 2;
+    if (wrap && !wrap.style.transform && !wrap.style.clipPath && !wrap.style.mixBlendMode &&
+        getComputedStyle(wrap).visibility === 'visible' && box.width >= 32 && box.height >= 32 &&
+        box.width <= 512 && box.height <= 512 && box.x >= -1 && box.y >= -1 &&
+        box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1) {
+      frame.dataset.turntable = '1';
+      camera.model = { x: even(box.x), y: even(box.y), width: even(box.width), height: even(box.height) };
+    }
+  }
+  return camera;
 }
 
 export async function openOverlay(config, overlay, profile, signal, camera = null) {
@@ -194,7 +210,7 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
         const { result } = await send('Runtime.evaluate', { expression: '!!document.querySelector("#stage .live-item[data-direct]")' }, 20000);
         if (!result.value) {
           const layout = await send('Runtime.evaluate', { expression: `(${separateCamera})()`, returnByValue: true });
-          if (layout.result.value?.width !== direct.width || layout.result.value?.height !== direct.height) {
+          if (JSON.stringify(layout.result.value) !== JSON.stringify(direct)) {
             throw new MediaError('Published camera layout changed.');
           }
         }
@@ -266,15 +282,19 @@ const overlayRate = 4;
 
 export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera) {
   const { width, height, fps } = profile;
+  const slot = direct?.model;
+  const modelInput = slot ? ['-thread_queue_size','3','-f','rawvideo','-pixel_format','rgba',
+    '-video_size',`${slot.width}x${slot.height}`,'-framerate',String(fps),'-i','pipe:4'] : [];
+  const modelFilter = slot ? `[3:v]format=yuva420p[spin];[cam][spin]overlay=${slot.x}:${slot.y}[base];` : '';
   const video = direct ? [
     '-f', 'image2pipe', '-vcodec', 'png', '-framerate', String(overlayRate), '-i', 'pipe:0',
     '-rtsp_transport', 'tcp', '-timeout', '10000000', '-threads', '2', '-thread_queue_size', '16',
     '-i', `rtsps://bblp:${encodeURIComponent(camera.code)}@${camera.host}:322/streaming/live/1`,
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
-    '-filter_complex_threads', '2', '-filter_complex',
+    ...modelInput, '-filter_complex_threads', '2', '-filter_complex',
     `[1:v]setpts=PTS-STARTPTS,scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
-    '[0:v]format=yuva420p[ui];[cam][ui]overlay=shortest=1,split=2[out][copy];' +
+    modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
     `[copy]select='not(mod(n,${fps}))'[still]`,
     '-map', '[out]', '-map', '2:a:0',
   ] : [
@@ -327,7 +347,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   const { direct } = overlay;
   const pipeRate = direct ? overlayRate : profile.fps;
   const child = spawn(config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile, direct, camera), {
-    windowsHide: true, stdio: direct ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+    windowsHide: true, stdio: Array(direct?.model ? 5 : direct ? 4 : 3).fill('pipe'),
   });
   const metrics = { encoder, frames: 0, fps: 0, captureFps: 0, speed: 0 };
   let stopped = false;
@@ -367,6 +387,28 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     failure = error;
     onError(error);
   };
+  // Drive this small layer from FFmpeg backpressure, independent of Chromium.
+  // One outstanding render and one pipe write bound memory even on a slow host.
+  let worker, modelFrames = 0;
+  if (direct?.model) {
+    const pipe = child.stdio[4];
+    const empty = Buffer.alloc(direct.model.width * direct.model.height * 4);
+    worker = new Worker(new URL('./turntable.mjs', import.meta.url), {
+      workerData: { turntable: true, ...direct.model },
+    });
+    let index = 0;
+    const request = () => {
+      if (!stopped && !failure && !pipe.destroyed) worker.postMessage({frame:index++});
+    };
+    worker.on('message', pixels => {
+      if (stopped || failure || pipe.destroyed) return;
+      if (pixels) modelFrames++;
+      pipe.write(pixels || empty, error => { if (!error) request(); });
+    });
+    worker.on('error', () => fail(new MediaError('Rotating model renderer failed.')));
+    pipe.on('error', () => fail(new MediaError('Rotating model input closed.')));
+    request();
+  }
   child.once('spawn', () => lowerPriority(child.pid));
   child.once('error', () => fail(new MediaError('FFmpeg could not start. Check the executable in Settings.')));
   child.once('close', () => fail(ffmpegError(stderr, encoder)));
@@ -405,8 +447,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
           await overlay.stop();
           if (stopped || failure) return;
           const replacement = await overlay.reopen();
-          if (stopped || failure || replacement.direct?.width !== direct.width ||
-              replacement.direct?.height !== direct.height) {
+          if (stopped || failure || JSON.stringify(replacement.direct) !== JSON.stringify(direct)) {
             await replacement.stop();
             throw new MediaError('Could not restore the transparent overlay.');
           }
@@ -440,6 +481,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     if (stopped || failure) return;
     const now = Date.now();
     metrics.captureFps = Math.round(frameCount * 10000 / (now - sampleAt)) / 10;
+    if (worker) metrics.modelFps = Math.round(modelFrames * 10000 / (now - sampleAt)) / 10;
+    modelFrames = 0;
     frameCount = 0;
     sampleAt = now;
     if (now - lastOutput > (metrics.frames ? 18000 : 40000)) {
@@ -449,6 +492,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     checking = true;
     try {
       const state = await overlay.inspect();
+      worker?.postMessage({job:state?.wallJob || ''});
       metrics.camera = state?.camera;
       metrics.toolpath = state?.toolpath;
       if (!state?.scene || state.url !== config.overlay) fail(new MediaError('BambuBoard’s /live scene stopped rendering.'));
@@ -466,6 +510,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     clearInterval(health);
     stopping = (async () => {
       child.stdin.end();
+      child.stdio[4]?.end();
+      if (worker) void worker.terminate();
       // The RTSP demuxer can remain blocked even after a graceful termination.
       const kill = setTimeout(() => child.kill('SIGKILL'), 2500);
       try { await Promise.all([closed, reopening?.catch(() => {}), overlay.stop()]); }

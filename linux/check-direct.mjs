@@ -28,7 +28,7 @@ try {
   if (failure) throw failure;
   const fps = (media.metrics.frames - first) * 1000 / (Date.now() - start);
   console.log('Measured fps', fps.toFixed(1), 'overlay', media.metrics.captureFps,
-    'toolpath', media.metrics.toolpath, 'snapshot bytes', media.snapshot()?.length);
+    'toolpath', media.metrics.toolpath, 'model fps', media.metrics.modelFps, 'snapshot bytes', media.snapshot()?.length);
   if (!first || fps < 28 || !media.snapshot() || before?.equals(media.snapshot())) process.exitCode = 1;
 } finally {
   if (media) await media.stop();

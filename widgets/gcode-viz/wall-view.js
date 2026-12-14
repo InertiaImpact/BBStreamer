@@ -53,6 +53,20 @@ export async function startPreview(rotating, startOriginal) {
 }
 
 function render(model, rotating) {
+  // Only the managed encoder can claim a separately composited model slot.
+  // Keep the browser renderer for the editor and ordinary /live previews.
+  function claimSlot() {
+    if (!rotating || !window.bbStreamOverlay || !window.frameElement?.dataset.turntable) return false;
+    window.frameElement.dataset.wallJob = model.job;
+    window.addEventListener('pagehide', () => {
+      if (window.frameElement) delete window.frameElement.dataset.wallJob;
+    }, {once:true});
+    const label = document.getElementById('status');
+    Object.assign(label.style,{inset:'auto 0 0',fontSize:'12px',padding:'6px'});
+    label.textContent = 'Exterior wall preview';
+    return true;
+  }
+  if (claimSlot()) return {job:model.job, progress() {}};
   const positions=[], colors=[], ends=[];
   const palette=model.colors.map(hex=>new THREE.Color(hex));
   for (const layer of model.layers) {
@@ -82,6 +96,11 @@ function render(model, rotating) {
   if(rotating) Object.assign(label.style,{inset:'auto 0 0',fontSize:'12px',padding:'6px'});
   let last=0, dirty=true;
   function draw(time) {
+    if (claimSlot()) {
+      canvas.style.visibility = 'hidden';
+      renderer.dispose();
+      return;
+    }
     if(rotating) requestAnimationFrame(draw);
     if(document.hidden || !canvas.clientWidth || !canvas.clientHeight || (rotating && time-last<(window.bbStreamOverlay ? 500 : 100))) return;
     last=time;

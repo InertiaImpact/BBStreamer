@@ -177,6 +177,7 @@ function draw(state) {
     set('.remaining', remaining == null ? '—' : remaining >= 60 ? `${Math.floor(remaining / 60)} h ${remaining % 60} m` : `${remaining} min`);
     set('.encoder', metrics?.encoder ? codecs[metrics.encoder] : '—');
     const health = [metrics?.captureFps ? `${metrics.captureFps} fps ${metrics.direct ? 'overlay' : 'capture'}` : '',
+      metrics?.modelFps ? `${metrics.modelFps} fps model` : '',
       metrics?.fps ? `${Math.round(metrics.fps)} fps encoded` : '',
       metrics?.camera ? `Camera · ${metrics.camera}` : '', metrics?.toolpath ? `3D · ${metrics.toolpath}` : ''].filter(Boolean).join('  ·  ');
     set('.card-health', health);

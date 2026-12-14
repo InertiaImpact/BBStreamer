@@ -42,3 +42,25 @@ test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
   assert.ok(still.stdout[3*(90*320+55)] > 200);
   assert.ok(still.stdout[3*(90*320+160)+2] > 200);
 });
+
+test('30 fps turntable preserves alpha, tool colors and separate paths across a rotation', async () => {
+  const { turntable } = await import('../src/turntable.mjs');
+  const render = turntable({colors:['#ff0000','#00ff00'],layers:[
+    {z:0,paths:[[0,-90,0,-45,0],[1,45,0,90,0]]},
+  ]}, 124, 96);
+  const pixels = render(0);
+  assert.equal(pixels.length,124*96*4);
+  assert.ok(pixels.some((value,i) => i%4 === 0 && value > 60));
+  assert.ok(pixels.some((value,i) => i%4 === 1 && value > 60));
+  assert.equal(pixels[(48*124+62)*4+3],0);
+  assert.notDeepEqual(render(0.3),pixels);
+  assert.deepEqual(render(0),pixels);
+  assert.throws(() => turntable({colors:[],layers:[]},32,32), /Empty plate/);
+});
+
+test('FFmpeg composites a separate model input before the ordinary UI and snapshot', () => {
+  const args = ffmpegArgs(profile,'libx264','-',null,{...direct,model:{x:230,y:80,width:80,height:80}},camera);
+  assert.ok(args.includes('pipe:4'));
+  assert.equal(args[args.indexOf('pipe:4')-2],'30');
+  assert.match(args[args.indexOf('-filter_complex')+1],/overlay=230:80.*\[base\]\[ui\]overlay.*split=2/);
+});
