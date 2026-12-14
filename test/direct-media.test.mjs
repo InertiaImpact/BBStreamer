@@ -64,3 +64,9 @@ test('FFmpeg composites a separate model input before the ordinary UI and snapsh
   assert.equal(args[args.indexOf('pipe:4')-2],'30');
   assert.match(args[args.indexOf('-filter_complex')+1],/overlay=230:80.*\[base\]\[ui\]overlay.*split=2/);
 });
+
+test('live direct video uses a real-time clock even if RTP timestamps jump', () => {
+  const args = ffmpegArgs(profile,'libx264','rtmps://example.invalid/live','ca.pem',direct,camera);
+  assert.ok(args.includes('-re'));
+  assert.match(args[args.indexOf('-filter_complex')+1], /RTCTIME-RTCSTART/);
+});

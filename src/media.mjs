@@ -290,9 +290,11 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     '-f', 'image2pipe', '-vcodec', 'png', '-framerate', String(overlayRate), '-i', 'pipe:0',
     '-rtsp_transport', 'tcp', '-timeout', '10000000', '-threads', '2', '-thread_queue_size', '128',
     '-i', `rtsps://bblp:${encodeURIComponent(camera.code)}@${camera.host}:322/streaming/live/1`,
+    // Pace live output independently of discontinuities in the camera's RTP clock.
+    ...(destination.startsWith('rtmps:') ? ['-re'] : []),
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
     ...modelInput, '-filter_complex_threads', '2', '-filter_complex',
-    `[1:v]setpts=PTS-STARTPTS,scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
+    `[1:v]setpts=${destination.startsWith('rtmps:') ? '(RTCTIME-RTCSTART)/(1000000*TB)' : 'PTS-STARTPTS'},scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
     modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
     // Keep the second muxer close to the video clock. Sparse select outputs
