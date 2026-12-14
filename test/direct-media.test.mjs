@@ -37,7 +37,7 @@ test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
   assert.equal(result.status, 0, result.stderr.toString());
   assert.equal(readFileSync(output).subarray(0,3).toString(), 'FLV');
   assert.match(result.stdout.toString(), /frame=60\b/);
-  const still = run(['-v','error','-i',jpeg,'-pix_fmt','rgb24','-f','rawvideo','-']);
+  const still = run(['-v','error','-i',jpeg,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-']);
   assert.equal(still.status, 0);
   assert.ok(still.stdout[3*(90*320+55)] > 200);
   assert.ok(still.stdout[3*(90*320+160)+2] > 200);

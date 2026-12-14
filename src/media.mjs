@@ -295,7 +295,9 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     `[1:v]setpts=PTS-STARTPTS,scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
     modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
-    `[copy]select='not(mod(n,${fps}))'[still]`,
+    // Keep the second muxer close to the video clock. Sparse select outputs
+    // can block FFmpeg 7's scheduler when syncing multiple live inputs.
+    "[copy]fps=10,scale='min(iw,854)':-2:flags=fast_bilinear[still]",
     '-map', '[out]', '-map', '2:a:0',
   ] : [
     '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
