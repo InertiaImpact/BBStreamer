@@ -283,12 +283,12 @@ const overlayRate = 4;
 export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera) {
   const { width, height, fps } = profile;
   const slot = direct?.model;
-  const modelInput = slot ? ['-thread_queue_size','3','-f','rawvideo','-pixel_format','rgba',
+  const modelInput = slot ? ['-thread_queue_size','16','-f','rawvideo','-pixel_format','rgba',
     '-video_size',`${slot.width}x${slot.height}`,'-framerate',String(fps),'-i','pipe:4'] : [];
   const modelFilter = slot ? `[3:v]format=yuva420p[spin];[cam][spin]overlay=${slot.x}:${slot.y}[base];` : '';
   const video = direct ? [
     '-f', 'image2pipe', '-vcodec', 'png', '-framerate', String(overlayRate), '-i', 'pipe:0',
-    '-rtsp_transport', 'tcp', '-timeout', '10000000', '-threads', '2', '-thread_queue_size', '16',
+    '-rtsp_transport', 'tcp', '-timeout', '10000000', '-threads', '2', '-thread_queue_size', '128',
     '-i', `rtsps://bblp:${encodeURIComponent(camera.code)}@${camera.host}:322/streaming/live/1`,
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
     ...modelInput, '-filter_complex_threads', '2', '-filter_complex',
@@ -310,7 +310,7 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     '-filter_threads', '1', '-probesize', '32', '-analyzeduration', '0', '-thread_queue_size', '4', '-threads', '1',
     ...video,
     ...videoArgs(profile, encoder),
-    '-c:a', 'aac', '-b:a', '128k', '-shortest', '-flush_packets', '1',
+    '-c:a', 'aac', '-b:a', '128k', ...(direct && destination.startsWith('rtmps:') ? [] : ['-shortest']), '-flush_packets', '1',
   ];
   if (destination.startsWith('rtmps:')) args.push('-rw_timeout', '15000000', '-tls_verify', '1', '-ca_file', caFile);
   if (destination === '/dev/null') args.push('-y');
@@ -476,8 +476,17 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
       }
     }
   };
-  sendFrame();
-  ticker = setInterval(sendFrame, 1000 / pipeRate);
+  if (direct) {
+    // RTSP supplies the only real-time clock. Let FFmpeg pull both graphics
+    // layers at its own pace so a slow timer cannot block camera demuxing.
+    const feed = error => {
+      if (!error && !stopped && !failure && !child.stdin.destroyed) child.stdin.write(lastFrame, feed);
+    };
+    feed();
+  } else {
+    sendFrame();
+    ticker = setInterval(sendFrame, 1000 / pipeRate);
+  }
   timeout = setTimeout(capture, 0);
   health = setInterval(async () => {
     if (stopped || failure) return;

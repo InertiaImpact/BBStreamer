@@ -39,7 +39,7 @@ export class Controller {
     this.retries = new Map();
     this.nextYouTubePoll = new Map();
     this.avoidEncoders = new Map();
-    this.directFailures = new Set();
+    this.directFailures = new Map();
     this.events = store.activity();
   }
 
@@ -344,7 +344,7 @@ export class Controller {
       const code = this.store.credentials.printers?.[job.printer];
       const direct = process.platform === 'linux' && profile.fps === 30 &&
         job.printer === 'h2c' && overlay === 'http://127.0.0.1:8081/live' &&
-        printer.host && code && !this.directFailures.has(job.id);
+        printer.host && code && (this.directFailures.get(job.id) || 0) < 2;
       const camera = direct ? { host: printer.host, code } : null;
       session.overlay = await this.media.openOverlay(config, config.overlay, profile, session.abort.signal, camera);
       this.assertRunning(job, session);
@@ -382,8 +382,10 @@ export class Controller {
         onError: error => {
           if (this.closed || this.sessions.get(job.id) !== session || session.stopping) return;
           if (session.overlay.direct) {
-            this.directFailures.add(job.id);
-            this.log('Direct video interrupted. Retrying with browser capture.');
+            const failures = (this.directFailures.get(job.id) || 0) + 1;
+            this.directFailures.set(job.id, failures);
+            this.log(failures === 1 ? 'Reconnecting direct camera video.' :
+              'Direct video interrupted again. Retrying with browser capture.');
           }
           if (error.fallback && config.encoder === 'auto') {
             const avoid = this.avoidEncoders.get(job.id) ?? new Set();
