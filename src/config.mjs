@@ -178,5 +178,5 @@ export function browserBinary(override) {
 
 export function streamProfile(config) {
   const [width, height] = videoSizes[config.resolution];
-  return { width, height, bitrate: config.bitrate, captureFps: config.captureFps, fps: 30 };
+  return { width, height, bitrate: config.bitrate, captureFps: config.captureFps, fps: config.captureFps };
 }

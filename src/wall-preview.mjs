@@ -71,7 +71,9 @@ export async function generate(board, data) {
   const current=async()=>describe(JSON.parse(await readFile(join(data,'data.json'))).print);
   const job=await current();
   const printer=JSON.parse(await readFile(join(data,'config.json'))).printer;
-  const bytes=await fetchPlateGcode({host:printer.url,model:printer.model||printer.type,accessCode:printer.accessCode,job,limits:{...LIMITS,gcode:128*1024*1024}});
+  // The exterior-only preview is bounded independently from the interactive
+  // full toolpath viewer. Large plates can exceed the latter's 64 MiB cap.
+  const bytes=await fetchPlateGcode({host:printer.url,model:printer.model||printer.type,accessCode:printer.accessCode,job,limits:{...LIMITS,gcode:512*1024*1024}});
   const preview=wallPreview(bytes);
   if ((await current()).key!==job.key) throw Error('Print changed');
   const dest=join(board,'public/widgets/gcode-viz/wall-preview.json');
