@@ -204,7 +204,8 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
       if (!data) throw new Error('Chromium returned an empty overlay frame.');
       return Buffer.from(data, 'base64');
     };
-    return { stop, inspect, frame, direct, first: await frame() };
+    const reopen = () => openOverlay(config, overlay, profile, signal, camera);
+    return { stop, inspect, frame, direct, reopen, first: await frame() };
   } catch (error) {
     await stop();
     if (camera && !signal?.aborted) return openOverlay(config, overlay, profile, signal);
@@ -335,7 +336,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   let stderr = '';
   let progress = '';
   let lastFrame = overlay.first;
-  let lastOverlayAt = Date.now();
+  let lastRestart = 0;
+  let reopening;
   let snapshot;
   if (direct) {
     metrics.direct = true;
@@ -388,16 +390,33 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     const startedAt = Date.now();
     try {
       lastFrame = await overlay.frame();
-      lastOverlayAt = Date.now();
       frameCount++;
     } catch (error) {
       // A slow SwiftShader render while a large plate loads must not stop
       // the separate camera. Keep feeding the latest transparent frame.
+      if (stopped || failure) return;
       if (error instanceof MediaError) fail(error);
-      else if (!direct || Date.now() - lastOverlayAt > 30000) {
+      else if (!direct || Date.now() - lastRestart < 60000) {
         fail(new MediaError('Chromium stopped capturing the BambuBoard overlay.'));
       } else {
-        await sleep(500);
+        lastRestart = Date.now();
+        metrics.toolpath = 'Restarting overlay';
+        reopening = (async () => {
+          await overlay.stop();
+          if (stopped || failure) return;
+          const replacement = await overlay.reopen();
+          if (stopped || failure || replacement.direct?.width !== direct.width ||
+              replacement.direct?.height !== direct.height) {
+            await replacement.stop();
+            throw new MediaError('Could not restore the transparent overlay.');
+          }
+          overlay = replacement;
+          lastFrame = overlay.first;
+          metrics.overlayRestarts = (metrics.overlayRestarts || 0) + 1;
+        })();
+        try { await reopening; }
+        catch { fail(new MediaError('Could not restart the transparent overlay.')); }
+        finally { reopening = null; }
       }
     }
     if (!stopped && !failure) timeout = setTimeout(capture, Math.max(0, 1000 / pipeRate - (Date.now() - startedAt)));
@@ -426,7 +445,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     if (now - lastOutput > (metrics.frames ? 18000 : 40000)) {
       fail(new MediaError('FFmpeg stopped sending frames. Check the encoder load or ingest connection.'));
     }
-    if (checking) return;
+    if (checking || reopening) return;
     checking = true;
     try {
       const state = await overlay.inspect();
@@ -434,7 +453,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
       metrics.toolpath = state?.toolpath;
       if (!state?.scene || state.url !== config.overlay) fail(new MediaError('BambuBoard’s /live scene stopped rendering.'));
     } catch {
-      if (!direct || Date.now() - lastOverlayAt > 30000) fail(new MediaError('Chromium stopped responding.'));
+      // Direct capture handles browser timeouts above without dropping RTMPS.
+      if (!direct) fail(new MediaError('Chromium stopped responding.'));
     } finally { checking = false; }
   }, 7000);
 
@@ -448,7 +468,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
       child.stdin.end();
       // The RTSP demuxer can remain blocked even after a graceful termination.
       const kill = setTimeout(() => child.kill('SIGKILL'), 2500);
-      try { await Promise.all([closed, overlay.stop()]); }
+      try { await Promise.all([closed, reopening?.catch(() => {}), overlay.stop()]); }
       finally { clearTimeout(kill); }
     })();
     return stopping;
