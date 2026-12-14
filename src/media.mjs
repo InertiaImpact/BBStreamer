@@ -166,7 +166,7 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
     const expected = new URL(overlay);
     let direct;
     const inspect = async () => {
-      const { result } = await send('Runtime.evaluate', { expression: inspectScene, returnByValue: true });
+      const { result } = await send('Runtime.evaluate', { expression: inspectScene, returnByValue: true }, direct ? 20000 : 7000);
       if (direct && result.value) result.value.camera = 'Direct';
       return result.value;
     };
@@ -191,11 +191,16 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
     }
     const frame = async () => {
       if (direct) {
-        const { result } = await send('Runtime.evaluate', { expression: '!!document.querySelector("#stage .live-item[data-direct]")' });
-        if (!result.value) throw new Error('Published camera layout changed.');
+        const { result } = await send('Runtime.evaluate', { expression: '!!document.querySelector("#stage .live-item[data-direct]")' }, 20000);
+        if (!result.value) {
+          const layout = await send('Runtime.evaluate', { expression: `(${separateCamera})()`, returnByValue: true });
+          if (layout.result.value?.width !== direct.width || layout.result.value?.height !== direct.height) {
+            throw new MediaError('Published camera layout changed.');
+          }
+        }
       }
       const format = direct ? { format: 'png', optimizeForSpeed: true } : { format: 'jpeg', quality: 76 };
-      const { data } = await send('Page.captureScreenshot', { ...format, fromSurface: true, captureBeyondViewport: false });
+      const { data } = await send('Page.captureScreenshot', { ...format, fromSurface: true, captureBeyondViewport: false }, direct ? 20000 : 7000);
       if (!data) throw new Error('Chromium returned an empty overlay frame.');
       return Buffer.from(data, 'base64');
     };
@@ -330,6 +335,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   let stderr = '';
   let progress = '';
   let lastFrame = overlay.first;
+  let lastOverlayAt = Date.now();
   let snapshot;
   if (direct) {
     metrics.direct = true;
@@ -382,9 +388,17 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     const startedAt = Date.now();
     try {
       lastFrame = await overlay.frame();
+      lastOverlayAt = Date.now();
       frameCount++;
-    } catch {
-      fail(new MediaError('Chromium stopped capturing the BambuBoard overlay.'));
+    } catch (error) {
+      // A slow SwiftShader render while a large plate loads must not stop
+      // the separate camera. Keep feeding the latest transparent frame.
+      if (error instanceof MediaError) fail(error);
+      else if (!direct || Date.now() - lastOverlayAt > 30000) {
+        fail(new MediaError('Chromium stopped capturing the BambuBoard overlay.'));
+      } else {
+        await sleep(500);
+      }
     }
     if (!stopped && !failure) timeout = setTimeout(capture, Math.max(0, 1000 / pipeRate - (Date.now() - startedAt)));
   };
@@ -406,7 +420,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   health = setInterval(async () => {
     if (stopped || failure) return;
     const now = Date.now();
-    metrics.captureFps = Math.round(frameCount * 1000 / (now - sampleAt));
+    metrics.captureFps = Math.round(frameCount * 10000 / (now - sampleAt)) / 10;
     frameCount = 0;
     sampleAt = now;
     if (now - lastOutput > (metrics.frames ? 18000 : 40000)) {
@@ -420,7 +434,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
       metrics.toolpath = state?.toolpath;
       if (!state?.scene || state.url !== config.overlay) fail(new MediaError('BambuBoard’s /live scene stopped rendering.'));
     } catch {
-      fail(new MediaError('Chromium stopped responding.'));
+      if (!direct || Date.now() - lastOverlayAt > 30000) fail(new MediaError('Chromium stopped responding.'));
     } finally { checking = false; }
   }, 7000);
 

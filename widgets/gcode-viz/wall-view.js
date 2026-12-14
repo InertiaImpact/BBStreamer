@@ -71,7 +71,7 @@ function render(model, rotating) {
   geometry.computeBoundingSphere();
   const {center,radius}=geometry.boundingSphere;
   const canvas=document.querySelector('canvas');
-  const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
+  const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:!window.bbStreamOverlay});
   renderer.setClearColor(0,0);
   const drawModel = rotating ? outlinedModel(renderer) : null;
   const scene=new THREE.Scene();
@@ -83,7 +83,7 @@ function render(model, rotating) {
   let last=0, dirty=true;
   function draw(time) {
     if(rotating) requestAnimationFrame(draw);
-    if(document.hidden || !canvas.clientWidth || !canvas.clientHeight || (rotating && time-last<(window.bbStreamOverlay ? 250 : 100))) return;
+    if(document.hidden || !canvas.clientWidth || !canvas.clientHeight || (rotating && time-last<(window.bbStreamOverlay ? 500 : 100))) return;
     last=time;
     const width=canvas.clientWidth,height=canvas.clientHeight,ratio=width/height;
     if(dirty || canvas.width!==width || canvas.height!==height) {
