@@ -56,7 +56,7 @@ function render(model, rotating) {
   // Only the managed encoder can claim a separately composited model slot.
   // Keep the browser renderer for the editor and ordinary /live previews.
   function claimSlot() {
-    if (!rotating || !window.bbStreamOverlay || !window.frameElement?.dataset.turntable) return false;
+    if (!rotating || window.frameElement?.dataset.turntable !== '1') return false;
     window.frameElement.dataset.wallJob = model.job;
     window.addEventListener('pagehide', () => {
       if (window.frameElement) delete window.frameElement.dataset.wallJob;
