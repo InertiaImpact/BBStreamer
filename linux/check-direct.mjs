@@ -24,7 +24,7 @@ try {
   if (failure) throw failure;
   const start = Date.now(), first = media.metrics.frames;
   const before = media.snapshot();
-  await sleep(12000);
+  await sleep(30000);
   if (failure) throw failure;
   const fps = (media.metrics.frames - first) * 1000 / (Date.now() - start);
   console.log('Measured fps', fps.toFixed(1), 'overlay', media.metrics.captureFps,

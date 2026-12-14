@@ -63,4 +63,4 @@ CT 151 has passed installation, dashboard, Chromium, and encoder checks on Proxm
 
 Select 30 fps for the built-in H2C at http://127.0.0.1:8081/live to use direct RTSPS video with a transparent BambuBoard layer. The camera must cover the viewport from the top left with no rotation, cropping or blending. Browser capture remains available for other layouts and frame rates. The dashboard reports the overlay rate separately from encoded video. FFmpeg receives the authenticated camera URL at runtime, so restrict access to process arguments and avoid sharing process listings.
 
-Run `linux/check-direct.mjs` with Node as the service user from a source checkout for a local 22-second encoding test. This opens an additional printer connection and uses CPU. It discards the output without starting a broadcast.
+Run `linux/check-direct.mjs` with Node as the service user from a source checkout for a local 40-second encoding test. This opens an additional printer connection and uses CPU. It discards the output without starting a broadcast.

@@ -269,7 +269,7 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     `[1:v]setpts=PTS-STARTPTS,scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
     '[0:v]format=yuva420p[ui];[cam][ui]overlay=shortest=1,split=2[out][copy];' +
-    `[copy]select='not(mod(n,${fps * 5}))'[still]`,
+    `[copy]select='not(mod(n,${fps}))'[still]`,
     '-map', '[out]', '-map', '2:a:0',
   ] : [
     '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
@@ -432,7 +432,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     clearInterval(health);
     stopping = (async () => {
       child.stdin.end();
-      const kill = setTimeout(() => child.kill(), 2500);
+      // The RTSP demuxer can remain blocked even after a graceful termination.
+      const kill = setTimeout(() => child.kill('SIGKILL'), 2500);
       try { await Promise.all([closed, overlay.stop()]); }
       finally { clearTimeout(kill); }
     })();
