@@ -56,12 +56,18 @@ pct exec 151 -- bash -c 'set -o pipefail; curl -fsSL https://raw.githubuserconte
 
 The helper resolves the branch to a commit, checks that no broadcast is live, stages dependencies, saves the previous application files, restarts BBStreamer, and checks the dashboard and BambuBoard. It restores the previous files if the update fails. The printed rollback directory remains in the guest. It updates BBStreamer code, UI, and bundled custom widgets while keeping `/var/lib/bbstreamer` and `/etc/bbstreamer` intact. It does not change the pinned upstream BambuBoard release, Node.js runtime, Chromium, FFmpeg, or the container OS. For those changes, use a dedicated upgrade procedure and take a Proxmox container backup first.
 
+To reconnect an active broadcast during an update, use this command in the Proxmox node shell. It interrupts all active streams briefly. BBStreamer attempts to reuse each existing broadcast if YouTube still has it open.
+
+```bash
+pct exec 151 -- bash -c 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/InertiaImpact/BBStreamer/codex/proxmox/install/update.sh | bash -s -- --reconnect'
+```
+
 ## Validation
 
 CT 151 has passed installation, dashboard, Chromium, and encoder checks on Proxmox. Hardware passthrough and YouTube delivery from Proxmox still need end-to-end testing.
 ### Direct camera capture
 
-Select 30 fps for the built-in H2C at http://127.0.0.1:8081/live to use direct RTSPS video with a transparent BambuBoard layer. The camera must cover the viewport from the top left with no rotation, cropping or blending. Browser capture remains available for other layouts and frame rates. The dashboard reports the overlay rate separately from encoded video. FFmpeg receives the authenticated camera URL at runtime, so restrict access to process arguments and avoid sharing process listings.
+Select 30 fps for the built-in H2C at http://127.0.0.1:8081/live to use direct RTSPS video with a transparent BambuBoard layer. The camera must cover the viewport from the top left with no rotation, cropping or blending. If capture fails, BBStreamer retries direct video on the existing broadcast while the print is active and YouTube keeps the broadcast open. An incompatible scene shows a layout error until corrected. Other frame rates still use browser capture. The dashboard reports the overlay rate separately from encoded video. FFmpeg receives the authenticated camera URL at runtime, so restrict access to process arguments and avoid sharing process listings.
 
 Run `linux/check-direct.mjs` with Node as the service user from a source checkout for a local 40-second encoding test. This opens an additional printer connection and uses CPU. It discards the output without starting a broadcast.
 

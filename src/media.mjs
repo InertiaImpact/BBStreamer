@@ -200,10 +200,7 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
     if (camera) {
       const { result } = await send('Runtime.evaluate', { expression: `(${separateCamera})()`, returnByValue: true });
       direct = result.value;
-      if (!direct) {
-        await stop();
-        return openOverlay(config, overlay, profile, signal);
-      }
+      if (!direct) throw new MediaError('Direct capture needs one full-screen camera at the top left without rotation, cropping or blending. Check the published layout.');
     }
     const frame = async () => {
       if (direct) {
@@ -224,7 +221,6 @@ export async function openOverlay(config, overlay, profile, signal, camera = nul
     return { stop, inspect, frame, direct, reopen, first: await frame() };
   } catch (error) {
     await stop();
-    if (camera && !signal?.aborted) return openOverlay(config, overlay, profile, signal);
     throw error;
   }
 }

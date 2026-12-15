@@ -3,6 +3,13 @@
 set -Eeuo pipefail
 
 fail() { echo "BBStreamer update: $*" >&2; exit 1; }
+reconnect=no
+case "$#" in
+  0) ;;
+  1) [[ $1 == --reconnect ]] || fail 'Expected --reconnect or no arguments.'
+     reconnect=yes ;;
+  *) fail 'Expected --reconnect or no arguments.' ;;
+esac
 app=/opt/bbstreamer
 node=$app/node/bin/node
 npm=$app/node/bin/npm
@@ -15,7 +22,10 @@ check_idle() {
   state=$(curl -fsS --max-time 5 http://127.0.0.1:8085/api/state) || fail 'The controller is unavailable.'
   active=$(printf '%s' "$state" | "$node" -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).streamCount))')
   [[ $active =~ ^[0-9]+$ ]] || fail 'Could not read the active stream count.'
-  ((active == 0)) || fail 'A broadcast is live. Update after it finishes.'
+  if ((active > 0)); then
+    [[ $reconnect == yes ]] || fail 'A broadcast is live. Update after it finishes or explicitly request --reconnect.'
+    echo "Restart will briefly interrupt $active stream(s). BBStreamer will attempt to resume them."
+  fi
 }
 check_idle
 

@@ -30,7 +30,7 @@ const remoteEnded = state => ['complete', 'revoked', 'removed'].includes(state);
 
 export class Controller {
   constructor({ store, youtube, discord, caFile, monitor = options => new PrinterMonitor(options),
-    media = { openOverlay, encode, previewOverlay, encoders: new Encoders() }, now = Date.now, plannedChanges = readPlannedChanges }) {
+    media = { openOverlay, encode, previewOverlay, encoders: new Encoders(), platform: process.platform }, now = Date.now, plannedChanges = readPlannedChanges }) {
     Object.assign(this, { store, youtube, discord, caFile, monitor, media, now, plannedChanges });
     this.views = new Map();
     this.sessions = new Map();
@@ -39,7 +39,6 @@ export class Controller {
     this.retries = new Map();
     this.nextYouTubePoll = new Map();
     this.avoidEncoders = new Map();
-    this.directFailures = new Map();
     this.events = store.activity();
   }
 
@@ -342,12 +341,13 @@ export class Controller {
       this.assertRunning(job, session);
       const printer = config.printers[job.printer];
       const code = this.store.credentials.printers?.[job.printer];
-      const direct = process.platform === 'linux' && profile.fps === 30 &&
+      const direct = this.media.platform === 'linux' && profile.fps === 30 &&
         job.printer === 'h2c' && overlay === 'http://127.0.0.1:8081/live' &&
-        printer.host && code && (this.directFailures.get(job.id) || 0) < 2;
+        printer.host && code;
       const camera = direct ? { host: printer.host, code } : null;
       session.overlay = await this.media.openOverlay(config, config.overlay, profile, session.abort.signal, camera);
       this.assertRunning(job, session);
+      if (camera && !session.overlay.direct) throw new Error('Direct camera overlay is unavailable. Retrying direct capture.');
       const key = `ingest:${job.channelId}:${job.printer}`;
       let installation = this.store.get('installation');
       if (!installation) {
@@ -381,12 +381,7 @@ export class Controller {
         overlay: session.overlay, config, profile, encoder, destination, caFile: this.caFile, camera,
         onError: error => {
           if (this.closed || this.sessions.get(job.id) !== session || session.stopping) return;
-          if (session.overlay.direct) {
-            const failures = (this.directFailures.get(job.id) || 0) + 1;
-            this.directFailures.set(job.id, failures);
-            this.log(failures === 1 ? 'Reconnecting direct camera video.' :
-              'Direct video interrupted again. Retrying with browser capture.');
-          }
+          if (camera) this.log('Direct video interrupted. Reconnecting to the printer camera.');
           if (error.fallback && config.encoder === 'auto') {
             const avoid = this.avoidEncoders.get(job.id) ?? new Set();
             avoid.add(encoder);
@@ -576,10 +571,7 @@ export class Controller {
       }
     }
     this.store.patchJob(job.id, { discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
-    if (job.endedAt) {
-      this.snapshots.delete(job.id);
-      this.directFailures.delete(job.id);
-    }
+    if (job.endedAt) this.snapshots.delete(job.id);
   }
 
   async reuseRetryAnnouncement(job, bot, token) {

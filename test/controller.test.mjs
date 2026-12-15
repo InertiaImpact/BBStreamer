@@ -114,6 +114,37 @@ function fixture(t, { maxStreams = 2, automatic = true, youtubePlaylistId = '' }
   };
 }
 
+test('managed H2C keeps direct capture and the same broadcast after repeated interruptions', async t => {
+  const f = fixture(t);
+  f.media.platform = 'linux';
+  const prior = f.controller.config;
+  f.controller.applyConfig({ ...prior, captureFps: 30, printers: {
+    ...prior.printers, h2c: { ...prior.printers.h2c, overlay: 'http://127.0.0.1:8081/live' },
+  } });
+  const attempts = [];
+  const open = f.media.openOverlay;
+  f.media.openOverlay = async (...args) => {
+    attempts.push(!!args[4]);
+    return { ...await open(), direct: !!args[4] };
+  };
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: '123', subtask_name: 'Fixture' });
+  await f.step();
+  f.live('h2c');
+  await f.step();
+  await f.step();
+  const job = f.store.active('h2c');
+  for (let i = 0; i < 4; i++) {
+    f.media.onError(new Error('Camera interrupted'));
+    await f.controller.sessions.get(job.id).stopping;
+    await f.step(7000);
+    assert.equal(f.store.active('h2c').broadcastId, job.broadcastId);
+  }
+  assert.deepEqual(attempts, [true,true,true,true,true]);
+  assert.equal(f.counts.inserted, 1);
+  assert.equal(f.counts.posted, 1);
+  assert.equal(f.counts.completed, 0);
+});
+
 test('printer settings keep existing IDs and codes, accept new printers, and allow an empty list', () => {
   const extraId = '0123456789abcdef0123456789abcdef';
   const h2c = { host: '10.0.0.4', serial: 'H2C1', overlay: 'http://127.0.0.1:8081/live' };
