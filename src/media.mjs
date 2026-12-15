@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
+import { DirectWatchdog, superviseDirect } from './direct-watchdog.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { constants, setPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -291,7 +292,10 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
     ...modelInput, '-filter_complex_threads', '2', '-filter_complex',
     `[1:v]setpts=${destination.startsWith('rtmps:') ? '(RTCTIME-RTCSTART)/(1000000*TB)' : 'PTS-STARTPTS'},scale=${direct.width}:${direct.height}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
-    `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,fps=${fps}[cam];` +
+    `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,` +
+    // Only the camera pixels count. Emit freeze transitions without an extra
+    // video output or exposing FFmpeg's authenticated input URLs in the log.
+    `freezedetect=n=0.0001:d=2,metadata=mode=print:file='pipe\\:2':direct=1,fps=${fps}[cam];` +
     modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
     // Keep the second muxer close to the video clock. Sparse select outputs
     // can block FFmpeg 7's scheduler when syncing multiple live inputs.
@@ -343,7 +347,13 @@ function ffmpegError(stderr, encoder) {
   return new MediaError(`FFmpeg exited while using ${encoder}. Check encoder settings and available resources.`);
 }
 
-export function encode({ overlay, config, profile, encoder, destination, caFile, onError, camera }) {
+export function encode(options) {
+  return options.overlay.direct && options.profile.fps === 30
+    ? superviseDirect(options, startEncoder) : startEncoder(options);
+}
+
+function startEncoder({ overlay, config, profile, encoder, destination, caFile, onError, camera,
+  onWatchdog, isPrinting = () => false }) {
   const { direct } = overlay;
   const pipeRate = direct ? overlayRate : profile.fps;
   const child = spawn(config.ffmpeg || process.env.BBSTREAMER_FFMPEG_BIN || 'ffmpeg', ffmpegArgs(profile, encoder, destination, caFile, direct, camera), {
@@ -380,6 +390,8 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   let timeout;
   let ticker;
   let health;
+  let watchdogTimer;
+  const watchdog = onWatchdog && new DirectWatchdog();
   let checking = false;
   const closed = new Promise(resolve => child.once('close', resolve));
   const fail = error => {
@@ -413,7 +425,17 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
   child.once('error', () => fail(new MediaError('FFmpeg could not start. Check the executable in Settings.')));
   child.once('close', () => fail(ffmpegError(stderr, encoder)));
   child.stdin.on('error', () => {});
-  child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-8192); });
+  let line = '';
+  child.stderr.on('data', chunk => {
+    stderr = (stderr + chunk.toString()).slice(-8192);
+    if (!watchdog || stopped) return;
+    const lines = (line + chunk.toString()).split(/\r?\n/);
+    line = lines.pop().slice(-128);
+    for (const entry of lines) {
+      const match = entry.match(/^lavfi\.freezedetect\.freeze_(start|end)=/);
+      if (match) watchdog.cameraEvent(match[1] === 'start', performance.now(), isPrinting());
+    }
+  });
   child.stdout.on('data', chunk => {
     progress += chunk.toString();
     const groups = progress.split(/progress=(?:continue|end)\r?\n/);
@@ -486,6 +508,18 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     ticker = setInterval(sendFrame, 1000 / pipeRate);
   }
   timeout = setTimeout(capture, 0);
+  if (watchdog) {
+    watchdogTimer = setInterval(() => {
+      if (stopped || failure) return;
+      const sample = watchdog.check(performance.now(), metrics.frames, isPrinting());
+      if (sample.recent != null) metrics.recentFps = Math.round(sample.recent * 10) / 10;
+      if (sample.reason) {
+        failure = new MediaError(sample.reason);
+        if (reopening) onError(failure);
+        else onWatchdog(sample.reason);
+      }
+    }, 1000);
+  }
   health = setInterval(async () => {
     if (stopped || failure) return;
     const now = Date.now();
@@ -494,7 +528,7 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     modelFrames = 0;
     frameCount = 0;
     sampleAt = now;
-    if (now - lastOutput > (metrics.frames ? 18000 : 40000)) {
+    if ((!watchdog || !metrics.frames) && now - lastOutput > (metrics.frames ? 18000 : 40000)) {
       fail(new MediaError('FFmpeg stopped sending frames. Check the encoder load or ingest connection.'));
     }
     if (checking || reopening) return;
@@ -511,24 +545,28 @@ export function encode({ overlay, config, profile, encoder, destination, caFile,
     } finally { checking = false; }
   }, 7000);
 
-  function stop() {
+  let keptOverlay = false;
+  function stop({keepOverlay = false} = {}) {
     if (stopping) return stopping;
     stopped = true;
+    keptOverlay = keepOverlay;
     clearTimeout(timeout);
     clearInterval(ticker);
     clearInterval(health);
+    clearInterval(watchdogTimer);
     stopping = (async () => {
       child.stdin.end();
       child.stdio[4]?.end();
       if (worker) void worker.terminate();
       // The RTSP demuxer can remain blocked even after a graceful termination.
       const kill = setTimeout(() => child.kill('SIGKILL'), 2500);
-      try { await Promise.all([closed, reopening?.catch(() => {}), overlay.stop()]); }
+      try { await Promise.all([closed, reopening?.catch(() => {}), keepOverlay ? null : overlay.stop()]); }
       finally { clearTimeout(kill); }
     })();
     return stopping;
   }
-  return { metrics, stop, snapshot: () => direct ? snapshot : lastFrame };
+  return { metrics, stop, snapshot: () => direct ? snapshot : lastFrame,
+    getOverlay: () => overlay, get keptOverlay() { return keptOverlay; } };
 }
 
 export async function previewOverlay(config, printer, signal) {

@@ -379,6 +379,8 @@ export class Controller {
       this.assertRunning(job, session);
       session.media = this.media.encode({
         overlay: session.overlay, config, profile, encoder, destination, caFile: this.caFile, camera,
+        isPrinting: () => this.views.get(job.printer)?.report?.state === 'RUNNING',
+        onRecovery: reason => this.log(`${job.printerName} · ${reason}`, watchUrl(job.broadcastId)),
         onError: error => {
           if (this.closed || this.sessions.get(job.id) !== session || session.stopping) return;
           if (camera) this.log('Direct video interrupted. Reconnecting to the printer camera.');

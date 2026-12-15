@@ -32,11 +32,14 @@ test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
   const args = ffmpegArgs(profile, 'libx264', output, null, direct, camera);
   args[args.indexOf('pipe:3')] = jpeg;
   const start = args.indexOf('-rtsp_transport');
-  args.splice(start, args.indexOf('-i', start)+2-start, '-f','lavfi','-i','color=blue:size=420x270:rate=30:duration=2');
-  const result = run(args, { input: Buffer.concat(Array(9).fill(png.stdout)) });
+  args.splice(start, args.indexOf('-i', start)+2-start, '-f','lavfi','-i','color=blue:size=420x270:rate=30:duration=3');
+  const transparent = run(['-v','error','-f','lavfi','-i','color=black@0:size=320x180,format=rgba','-frames:v','1','-c:v','png','-f','image2pipe','-']);
+  const result = run(args, { input: Buffer.concat(Array.from({length:13},(_,i)=>i%2 ? transparent.stdout : png.stdout)) });
   assert.equal(result.status, 0, result.stderr.toString());
   assert.equal(readFileSync(output).subarray(0,3).toString(), 'FLV');
-  assert.match(result.stdout.toString(), /frame=60\b/);
+  assert.match(result.stdout.toString(), /frame=90\b/);
+  // The blinking red overlay must not hide the frozen blue camera.
+  assert.match(result.stderr.toString(), /lavfi\.freezedetect\.freeze_start=/);
   const still = run(['-v','error','-i',jpeg,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-']);
   assert.equal(still.status, 0);
   assert.ok(still.stdout[3*(90*320+55)] > 200);
