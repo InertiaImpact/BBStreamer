@@ -348,7 +348,7 @@ function ffmpegError(stderr, encoder) {
 }
 
 export function encode(options) {
-  return options.overlay.direct && options.profile.fps === 30
+  return options.overlay.direct
     ? superviseDirect(options, startEncoder) : startEncoder(options);
 }
 
@@ -391,7 +391,7 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
   let ticker;
   let health;
   let watchdogTimer;
-  const watchdog = onWatchdog && new DirectWatchdog();
+  const watchdog = onWatchdog && new DirectWatchdog(profile.fps);
   let checking = false;
   const closed = new Promise(resolve => child.once('close', resolve));
   const fail = error => {

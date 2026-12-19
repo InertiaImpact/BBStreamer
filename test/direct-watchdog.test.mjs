@@ -43,6 +43,19 @@ test('short dips and exact 20 fps do not trigger a restart', () => {
   }
 });
 
+test('a 20 fps stream recovers from a real sustained slowdown', () => {
+  const watch = new DirectWatchdog(20);
+  for (let i = 0; i <= 30; i++) {
+    const result = watch.check(i * 1000, 1 + i * 14, true);
+    assert.equal(result.reason, undefined);
+  }
+  const slow = new DirectWatchdog(20);
+  for (let i = 0; i <= 30; i++) {
+    const result = slow.check(i * 1000, 1 + i * 10, true);
+    if (i === 30) assert.match(result.reason, /below/);
+  }
+});
+
 test('a frozen camera is detected despite 30 fps output, with pause and motion resets', () => {
   const watch = new DirectWatchdog();
   watch.cameraEvent(true,2000,true);

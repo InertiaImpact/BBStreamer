@@ -1,5 +1,6 @@
 // Use elapsed time and the output frame counter, never FFmpeg's lifetime average.
 export class DirectWatchdog {
+  constructor(targetFps = 30) { this.targetFps = targetFps; }
   samples = [];
   frozen = false;
   frozenSince = null;
@@ -25,7 +26,7 @@ export class DirectWatchdog {
     const sustained = rate(30000);
     let reason;
     if (recent < 5) reason = 'Output averaged below 5 fps for 10 seconds.';
-    else if (sustained < 20) reason = 'Output averaged below 20 fps for 30 seconds.';
+    else if (sustained < this.targetFps * 2 / 3) reason = `Output averaged below ${this.targetFps * 2 / 3} fps for 30 seconds.`;
     else if (this.frozenSince != null && now - this.frozenSince >= 18000) {
       reason = 'Printer camera image stopped changing during printing.';
     }

@@ -436,7 +436,15 @@ export class Discord {
     });
   }
 
-  edit(job, payload, token, image) {
+  async edit(job, payload, token, image) {
+    if (!image?.length) {
+      const existing = await this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { token });
+      const snapshot = existing.attachments?.find(item => item.filename === 'snapshot.jpg');
+      if (snapshot) {
+        payload = { ...payload, attachments: [{ id: snapshot.id, filename: snapshot.filename }],
+          embeds: payload.embeds.map((embed, index) => index ? embed : { ...embed, image: { url: 'attachment://snapshot.jpg' } }) };
+      }
+    }
     return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { method: 'PATCH', ...this.messageOptions(payload, token, image) });
   }
 }

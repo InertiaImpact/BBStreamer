@@ -5,6 +5,17 @@ import { Discord, GoogleLogin, YouTube } from '../src/integrations.mjs';
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const channel = { id: 'channel', name: 'Fixture Channel' };
+test('editing without a new snapshot keeps the existing Discord attachment', async () => {
+  const discord = new Discord({});
+  const calls = [];
+  discord.api = async (path, options) => {
+    calls.push(options);
+    return options.method === 'PATCH' ? {} : { attachments: [{ id: '123', filename: 'snapshot.jpg' }] };
+  };
+  await discord.edit({ discordChannel: '1', discordMessageId: '2' }, { embeds: [{ description: 'Completed' }] }, 'token');
+  assert.deepEqual(calls[1].body.attachments, [{ id: '123', filename: 'snapshot.jpg' }]);
+  assert.equal(calls[1].body.embeds[0].image.url, 'attachment://snapshot.jpg');
+});
 test('only change a BBStreamer-owned profile title, preserving other metadata', async () => {
   const yt = new YouTube({});
   const job = { ...sampleJob, profileName: 'Profile', printName: 'Case', broadcastId: 'video' };
