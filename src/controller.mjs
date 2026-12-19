@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { configured, readConfig, streamProfile } from './config.mjs';
 import { YouTube, watchUrl } from './integrations.mjs';
 import { Encoders, encode, openOverlay, previewOverlay } from './media.mjs';
@@ -36,6 +39,7 @@ export class Controller {
     this.views = new Map();
     this.sessions = new Map();
     this.snapshots = new Map();
+    this.modelGifs = new Map();
     this.work = new Map();
     this.retries = new Map();
     this.nextYouTubePoll = new Map();
@@ -261,6 +265,32 @@ export class Controller {
       const view = this.views.get(job.printer);
       const channel = job.channelId || this.store.credentials.google?.channel.id;
       const fresh = this.fresh(view) && activeStates.has(view.report.state);
+      if (fresh && !job.ignored && job.discordChannel && !this.modelGifs.has(job.id) && job.identity?.subtask &&
+          this.config.printers[job.printer]?.overlay) {
+        this.run('Discord model', job, async () => {
+          const args = JSON.stringify({ overlay: this.config.printers[job.printer].overlay,
+            task: job.identity.task, subtask: job.identity.subtask });
+          const child = spawn(process.env.BBSTREAMER_NODE_BIN || process.execPath,
+            [fileURLToPath(new URL('./discord-model.mjs', import.meta.url)), args],
+            { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+          try { setPriority(child.pid, constants.priority.PRIORITY_LOW); } catch {}
+          const chunks = []; let size = 0;
+          const timer = setTimeout(() => child.kill(), 120000);
+          try {
+            for await (const chunk of child.stdout) {
+              size += chunk.length;
+              if (size > 8 * 1024 * 1024) { child.kill(); throw Error('Model preview is too large'); }
+              chunks.push(chunk);
+            }
+            const code = await new Promise(resolve => child.exitCode !== null ? resolve(child.exitCode) : child.once('close', resolve));
+            if (code !== 0 || !size) throw Error('Model preview unavailable');
+            const current = this.store.job(job.id);
+            if (!current || current.endedAt) return;
+            this.modelGifs.set(job.id, Buffer.concat(chunks));
+            this.store.patchJob(job.id, { discordUpdatedAt: 0 });
+          } finally { clearTimeout(timer); }
+        });
+      }
       if (fresh && !job.ignored && this.resolveTitle && isProfile(job.printName) &&
           job.identity?.subtask && (view.titleJob !== job.id || view.titleAttempts < 4)) {
         this.run('Project title', job, async () => {
@@ -575,7 +605,7 @@ export class Controller {
       if (found) job = this.store.patchJob(job.id, { discordMessageId: found.id });
       else {
         job = this.store.patchJob(job.id, { discordBotId: bot, discordAttemptAt: job.discordAttemptAt || this.now() });
-        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image)), token, image);
+        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         this.store.patchJob(job.id, {
           discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
@@ -584,18 +614,18 @@ export class Controller {
         return;
       }
     }
-    try { await this.discord.edit(job, this.discord.payload(job, label, Boolean(image)), token, image); }
+    try { await this.discord.edit(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id)); }
     catch (error) {
       if (error.status !== 404) throw error;
       if (job.reusedDiscordFrom) {
         job = this.store.patchJob(job.id, { discordMessageId: null, reusedDiscordFrom: null, discordAttemptAt: this.now() });
-        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image)), token, image);
+        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         job = this.store.patchJob(job.id, { discordMessageId: posted.id });
       }
     }
     this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
-    if (job.endedAt) this.snapshots.delete(job.id);
+    if (job.endedAt) { this.snapshots.delete(job.id); this.modelGifs.delete(job.id); }
   }
 
   async reuseRetryAnnouncement(job, bot, token) {

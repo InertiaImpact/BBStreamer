@@ -12,9 +12,30 @@ test('editing without a new snapshot keeps the existing Discord attachment', asy
     calls.push(options);
     return options.method === 'PATCH' ? {} : { attachments: [{ id: '123', filename: 'snapshot.jpg' }] };
   };
-  await discord.edit({ discordChannel: '1', discordMessageId: '2' }, { embeds: [{ description: 'Completed' }] }, 'token');
+  await discord.edit({ discordChannel: '1', discordMessageId: '2' },
+    { flags: 32768, components: [{ type: 17, components: [{ type: 10, content: 'Completed' }] }] }, 'token');
   assert.deepEqual(calls[1].body.attachments, [{ id: '123', filename: 'snapshot.jpg' }]);
-  assert.equal(calls[1].body.embeds[0].image.url, 'attachment://snapshot.jpg');
+  assert.equal(calls[1].body.components[0].components[1].items[0].media.url, 'attachment://snapshot.jpg');
+});
+test('migrating an existing post preserves its model while replacing the snapshot', async () => {
+  const discord = new Discord({});
+  const calls = [];
+  discord.api = async (path, options) => {
+    calls.push(options);
+    return options.method === 'PATCH' ? {} : { attachments: [
+      { id: '987654321', filename: 'model.gif' }, { id: '987654322', filename: 'snapshot.jpg' },
+    ] };
+  };
+  const job = { ...sampleJob, discordMessageId: '123' };
+  await discord.edit(job, discord.payload(job, 'Live', true), 'token', Buffer.from('new image'));
+  const form = calls[1].form;
+  const body = JSON.parse(form.get('payload_json'));
+  assert.equal(body.flags, 32768);
+  assert.equal(body.content, null);
+  assert.deepEqual(body.embeds, []);
+  assert.deepEqual(body.attachments, [{ id: '987654321', filename: 'model.gif' }, { id: 0, filename: 'snapshot.jpg' }]);
+  assert.equal(body.components[0].components[0].accessory.media.url, 'attachment://model.gif');
+  assert.equal(form.get('files[0]').name, 'snapshot.jpg');
 });
 test('only change a BBStreamer-owned profile title, preserving other metadata', async () => {
   const yt = new YouTube({});
@@ -95,8 +116,9 @@ test('Discord suppresses mentions and applies the same durable message marker on
     assert.equal(body.enforce_nonce, true);
     assert.equal(body.nonce.length, 24);
     assert.deepEqual(body.allowed_mentions, { parse: [] });
-    assert.match(body.embeds[0].description, /Watch live/);
-    assert.equal(body.embeds[0].footer.text, api.marker(sampleJob));
+    assert.equal(body.flags, 32768);
+    assert.equal(body.components[0].components.find(c => c.type === 1).components[0].label, 'Watch live');
+    assert.ok(body.components[0].components.some(c => c.content?.includes(api.marker(sampleJob))));
     return response({ id: 'discord1' });
   });
   assert.equal((await api.post(sampleJob, api.payload(sampleJob, 'Live'))).id, 'discord1');
@@ -106,10 +128,10 @@ test('Discord posts a snapshot and labels completed broadcasts as replays', asyn
   const job = { ...sampleJob, endedAt: sampleJob.startedAt + 3600000, outcome: 'Completed', layer: 25, layers: 25 };
   const api = new Discord({ credentials: { discordToken: 'fixture-token' } }, async (_url, options) => {
     const body = JSON.parse(options.body.get('payload_json'));
-    assert.match(body.embeds[0].description, /Watch replay/);
-    assert.match(body.embeds[0].description, /1h 0m/);
-    assert.match(body.embeds[0].description, /Filament changes \(planned\): unavailable/);
-    assert.equal(body.embeds[0].image.url, 'attachment://snapshot.jpg');
+    assert.equal(body.components[0].components.find(c => c.type === 1).components[0].label, 'Watch replay');
+    assert.match(body.components[0].components[0].content, /1h 0m/);
+    assert.match(body.components[0].components[0].content, /Filament changes \(planned\): unavailable/);
+    assert.equal(body.components[0].components.find(c => c.type === 12).items[0].media.url, 'attachment://snapshot.jpg');
     assert.equal(options.body.get('files[0]').name, 'snapshot.jpg');
     return response({ id: 'discord1' });
   });
@@ -120,8 +142,8 @@ test('Discord labels sliced-file change counts as planned', () => {
   const api = new Discord({ credentials: {} });
   const body = api.payload({ ...sampleJob, endedAt: sampleJob.startedAt + 1000,
     plannedChanges: { available: true, filament: 12, nozzle: 8 } }, 'Completed');
-  assert.match(body.embeds[0].description, /Filament changes \(planned\): 12/);
-  assert.match(body.embeds[0].description, /Nozzle changes \(planned\): 8/);
+  assert.match(body.components[0].components[0].content, /Filament changes \(planned\): 12/);
+  assert.match(body.components[0].components[0].content, /Nozzle changes \(planned\): 8/);
 });
 
 test('Discord honors rate limit delays without sending another request', async () => {
@@ -173,11 +195,12 @@ test('archive uses the replay video ID and skips re-insertion after a lost respo
 test('only an active printer fault adds a red card below the Discord snapshot', () => {
   const api = new Discord({ credentials: {} });
   const fault = { ...sampleJob, printError: '07008011' };
-  const { embeds } = api.payload(fault, 'Print paused', true);
-  assert.equal(embeds.length, 2);
-  assert.equal(embeds[0].image.url, 'attachment://snapshot.jpg');
-  assert.equal(embeds[1].color, 0xed4245);
-  assert.match(embeds[1].footer.text, /0700_8011/);
-  assert.equal(api.payload(sampleJob, 'Print paused').embeds.length, 1);
-  assert.equal(api.payload({ ...fault, endedAt: Date.now() }, 'Failed').embeds.length, 1);
+  const { components } = api.payload(fault, 'Print paused', true, true);
+  assert.equal(components.length, 2);
+  assert.equal(components[0].components[0].accessory.media.url, 'attachment://model.gif');
+  assert.equal(components[0].components[1].items[0].media.url, 'attachment://snapshot.jpg');
+  assert.equal(components[1].accent_color, 0xed4245);
+  assert.match(components[1].components[0].content, /0700_8011/);
+  assert.equal(api.payload(sampleJob, 'Print paused').components.length, 1);
+  assert.equal(api.payload({ ...fault, endedAt: Date.now() }, 'Failed').components.length, 1);
 });

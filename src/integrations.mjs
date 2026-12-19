@@ -374,7 +374,7 @@ export class Discord {
 
   marker(job) { return `Print ${job.id}`; }
 
-  payload(job, state, hasSnapshot = false) {
+  payload(job, state, hasSnapshot = false, hasModel = false) {
     const progress = job.progress == null ? '' : ` · ${job.progress}%`;
     const layers = job.layer != null && job.layers ? ` · Layer ${job.layer}/${job.layers}` : '';
     const eta = !job.endedAt && job.remaining != null ? ` · ${job.remaining} min left` : '';
@@ -382,28 +382,26 @@ export class Discord {
     const duration = `${Math.floor(elapsed / 60)}h ${elapsed % 60}m`;
     const planned = job.plannedChanges?.available ? job.plannedChanges : null;
     const summary = job.endedAt ? `\n⏱️ Observed duration: ${duration}\n🧱 Layers: ${job.layer ?? '—'} / ${job.layers ?? '—'}\n🧵 Filament changes (planned): ${planned ? planned.filament : 'unavailable'}\n🔧 Nozzle changes (planned): ${planned ? planned.nozzle : 'unavailable'}` : '';
-    const embed = {
-        title: `${job.printerName} · ${job.printName || '3D print'}`,
-        description: `**${discordText(state)}**${progress}${layers}${eta}${summary}${job.broadcastId ? `\n${job.endedAt ? '🎬 [Watch replay]' : '🔴 [Watch live]'}(${watchUrl(job.broadcastId)})` : '\nFinished while streaming was paused.'}`,
-        color: job.endedAt ? (job.outcome === 'Completed' ? 0x48b98c : 0xf0a562) : 0x4c8de1,
-        footer: { text: this.marker(job) },
-        timestamp: new Date(job.endedAt || job.startedAt).toISOString(),
-      };
-    if (hasSnapshot) embed.image = { url: 'attachment://snapshot.jpg' };
-    const embeds = [embed];
+    const header = `## ${discordText(job.printName || '3D print')}\n**${discordText(job.printerName)} · ${discordText(state)}**${progress}${layers}${eta}${summary}`;
+    const components = hasModel
+      ? [{ type: 9, components: [{ type: 10, content: header }],
+          accessory: { type: 11, media: { url: 'attachment://model.gif' }, description: 'Rotating print model' } }]
+      : [{ type: 10, content: header }];
+    if (hasSnapshot) components.push({ type: 12, items: [{ media: { url: 'attachment://snapshot.jpg' }, description: 'Printer snapshot' }] });
+    if (job.broadcastId) components.push({ type: 1, components: [{ type: 2, style: 5,
+      label: job.endedAt ? 'Watch replay' : 'Watch live', url: watchUrl(job.broadcastId) }] });
+    else if (job.endedAt) components.push({ type: 10, content: 'Finished while streaming was paused.' });
+    components.push({ type: 10, content: `-# ${this.marker(job)}` });
+    const cards = [{ type: 17, accent_color: job.endedAt ? (job.outcome === 'Completed' ? 0x48b98c : 0xf0a562) : 0x4c8de1, components }];
     if (!job.endedAt && /^[A-F0-9]{8}$/.test(job.printError)) {
       const code = job.printError;
       const detail = errorDescription(job.serial, code) || 'Check the printer display or Bambu Handy for details.';
-      embeds.push({
-        color: 0xed4245,
-        title: '⚠️  Printer needs attention',
-        description: discordText(detail.slice(0, 600)),
-        footer: { text: `Print error  ·  ${code.slice(0, 4)}_${code.slice(4)}` },
-      });
+      cards.push({ type: 17, accent_color: 0xed4245, components: [{ type: 10,
+        content: `### ⚠️ Printer needs attention\n${discordText(detail.slice(0, 600))}\n-# Print error · ${code.slice(0, 4)}_${code.slice(4)}` }] });
     }
     return {
       allowed_mentions: { parse: [] },
-      embeds,
+      flags: 32768, components: cards,
     };
   }
 
@@ -413,8 +411,9 @@ export class Discord {
     let before;
     while (true) {
       const messages = await this.api(`channels/${job.discordChannel}/messages?limit=100${before ? `&before=${before}` : ''}`, { token });
+      const contains = items => (items || []).some(item => item.content?.includes(marker) || contains(item.components));
       const found = messages.find(message => message.author?.id === job.discordBotId &&
-        message.embeds?.some(embed => embed.footer?.text === marker));
+        (message.embeds?.some(embed => embed.footer?.text === marker) || contains(message.components)));
       if (found) return found;
       const last = messages.at(-1);
       if (messages.length < 100 || snowflakeTime(last.id) < earliest || last.id === before) return null;
@@ -422,29 +421,35 @@ export class Discord {
     }
   }
 
-  messageOptions(payload, token, image) {
-    if (!image?.length) return { token, body: payload };
+  messageOptions(payload, token, image, model, retained = []) {
+    if (!image?.length && !model?.length) return { token, body: { ...payload, attachments: retained } };
     const form = new FormData();
-    form.set('payload_json', JSON.stringify({ ...payload, attachments: [{ id: 0, filename: 'snapshot.jpg' }] }));
-    form.set('files[0]', new Blob([image], { type: 'image/jpeg' }), 'snapshot.jpg');
+    const attachments = [...retained]; let id = 0;
+    if (image?.length) { attachments.push({ id, filename: 'snapshot.jpg' }); form.set(`files[${id++}]`, new Blob([image], { type: 'image/jpeg' }), 'snapshot.jpg'); }
+    if (model?.length) { attachments.push({ id, filename: 'model.gif' }); form.set(`files[${id++}]`, new Blob([model], { type: 'image/gif' }), 'model.gif'); }
+    form.set('payload_json', JSON.stringify({ ...payload, attachments }));
     return { token, form };
   }
 
-  post(job, payload, token, image) {
+  post(job, payload, token, image, model) {
     return this.api(`channels/${job.discordChannel}/messages`, {
-      method: 'POST', ...this.messageOptions({ ...payload, nonce: job.id.replaceAll('-', '').slice(0, 24), enforce_nonce: true }, token, image),
+      method: 'POST', ...this.messageOptions({ ...payload, nonce: job.id.replaceAll('-', '').slice(0, 24), enforce_nonce: true }, token, image, model),
     });
   }
 
-  async edit(job, payload, token, image) {
-    if (!image?.length) {
-      const existing = await this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { token });
-      const snapshot = existing.attachments?.find(item => item.filename === 'snapshot.jpg');
-      if (snapshot) {
-        payload = { ...payload, attachments: [{ id: snapshot.id, filename: snapshot.filename }],
-          embeds: payload.embeds.map((embed, index) => index ? embed : { ...embed, image: { url: 'attachment://snapshot.jpg' } }) };
-      }
-    }
-    return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { method: 'PATCH', ...this.messageOptions(payload, token, image) });
+  async edit(job, payload, token, image, model) {
+    const existing = await this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`, { token });
+    const keep = name => existing.attachments?.find(item => item.filename === name);
+    const snapshot = !image?.length && keep('snapshot.jpg');
+    const oldModel = keep('model.gif');
+    if (oldModel) model = null;
+    const retained = [snapshot, oldModel].filter(Boolean).map(({ id, filename }) => ({ id, filename }));
+    const card = payload.components[0].components;
+    if (oldModel && card[0].type === 10) card[0] = { type: 9, components: [card[0]],
+      accessory: { type: 11, media: { url: 'attachment://model.gif' }, description: 'Rotating print model' } };
+    if (snapshot && !card.some(item => item.type === 12)) card.splice(1, 0,
+      { type: 12, items: [{ media: { url: 'attachment://snapshot.jpg' }, description: 'Printer snapshot' }] });
+    return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`,
+      { method: 'PATCH', ...this.messageOptions({ ...payload, content: null, embeds: [] }, token, image, model, retained) });
   }
 }
