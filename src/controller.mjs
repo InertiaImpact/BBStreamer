@@ -262,16 +262,16 @@ export class Controller {
       const channel = job.channelId || this.store.credentials.google?.channel.id;
       const fresh = this.fresh(view) && activeStates.has(view.report.state);
       if (fresh && !job.ignored && this.resolveTitle && isProfile(job.printName) &&
-          job.identity?.subtask && (job.titleAttempts ?? 0) < 4) {
+          job.identity?.subtask && (view.titleJob !== job.id || view.titleAttempts < 4)) {
         this.run('Project title', job, async () => {
-          const attempts = (job.titleAttempts ?? 0) + 1;
-          this.store.patchJob(job.id, { titleAttempts: attempts });
+          view.titleAttempts = view.titleJob === job.id ? view.titleAttempts + 1 : 1;
+          view.titleJob = job.id;
           let title;
           try { title = await this.resolveTitle(job); }
           catch { throw Error('Could not verify the current 3MF project name.'); }
           const current = this.store.job(job.id);
           if (!current || current.endedAt || current.printName !== job.printName) return;
-          if (!title) { this.store.patchJob(job.id, { titleAttempts: 4 }); return; }
+          if (!title) { view.titleAttempts = 4; return; }
           this.store.patchJob(job.id, { printName: title, projectTitle: title, profileName: job.printName });
           this.log(job.printerName + ' · Project title read from the print file');
         });

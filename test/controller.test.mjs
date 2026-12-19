@@ -8,7 +8,19 @@ import { Controller } from '../src/controller.mjs';
 import { ServiceError } from '../src/integrations.mjs';
 import { PrintReports } from '../src/printer.mjs';
 import { Store } from '../src/store.mjs';
-import { modelTitle, isProfile } from '../src/project-title.mjs';
+import { modelTitle, isProfile, verifyPlate } from '../src/project-title.mjs';
+
+test('reconnect requires the exact current plate and task when the archive checksum is missing', async () => {
+  const job = { printName: 'Preset', identity: { subtask: '99', task: '77' } };
+  const plate = Buffer.from('G1 X2');
+  const response = (data, subtask = '99') => new Response(data, {
+    headers: { 'x-gcode-job': encodeURIComponent(JSON.stringify(['generation', '77', subtask, 'Preset'])) },
+  });
+  await verifyPlate(response(plate), job, plate);
+  await assert.rejects(verifyPlate(response(plate, '98'), job, plate), /Print changed/);
+  await assert.rejects(verifyPlate(response('G1 X3'), job, plate), /Plate changed/);
+  await assert.rejects(verifyPlate(response('G1'), job, plate), /Incomplete plate/);
+});
 
 test('3MF title survives repeated profile reports and updates the same live print', async t => {
   const f = fixture(t);
