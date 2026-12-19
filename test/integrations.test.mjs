@@ -6,7 +6,7 @@ import { Discord, GoogleLogin, YouTube } from '../src/integrations.mjs';
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const channel = { id: 'channel', name: 'Fixture Channel' };
 test('editing without a new snapshot keeps the existing Discord attachment', async () => {
-  const discord = new Discord({});
+  const discord = new Discord({}, async url => new Response(Buffer.from(url.pathname.includes('model') ? 'gif' : 'jpg')));
   const calls = [];
   discord.api = async (path, options) => {
     calls.push(options);
@@ -38,7 +38,7 @@ test('migrating an existing post preserves its model while replacing the snapsho
   assert.equal(form.get('files[0]').name, 'snapshot.jpg');
 });
 test('component media survives an update after Discord resolves the uploaded attachments', async () => {
-  const discord = new Discord({});
+  const discord = new Discord({}, async url => new Response(Buffer.from(url.pathname.includes('model') ? 'gif' : 'jpg')));
   const calls = [];
   discord.api = async (path, options) => {
     calls.push(options);
@@ -48,9 +48,12 @@ test('component media survives an update after Discord resolves the uploaded att
     ] }] };
   };
   await discord.edit({ ...sampleJob, discordMessageId: '123' }, discord.payload(sampleJob, 'Live'), 'token');
-  const items = calls[1].body.components[0].components;
-  assert.equal(items[0].accessory.media.url, 'https://cdn.discordapp.com/model.gif');
-  assert.equal(items[1].items[0].media.url, 'https://cdn.discordapp.com/snapshot.jpg');
+  const body = JSON.parse(calls[1].form.get('payload_json'));
+  const items = body.components[0].components;
+  assert.equal(items[0].accessory.media.url, 'attachment://model.gif');
+  assert.equal(items[1].items[0].media.url, 'attachment://snapshot.jpg');
+  assert.equal(calls[1].form.get('files[0]').name, 'snapshot.jpg');
+  assert.equal(calls[1].form.get('files[1]').name, 'model.gif');
 });
 test('only change a BBStreamer-owned profile title, preserving other metadata', async () => {
   const yt = new YouTube({});
