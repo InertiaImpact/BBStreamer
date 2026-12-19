@@ -37,6 +37,21 @@ test('migrating an existing post preserves its model while replacing the snapsho
   assert.equal(body.components[0].components[0].accessory.media.url, 'attachment://model.gif');
   assert.equal(form.get('files[0]').name, 'snapshot.jpg');
 });
+test('component media survives an update after Discord resolves the uploaded attachments', async () => {
+  const discord = new Discord({});
+  const calls = [];
+  discord.api = async (path, options) => {
+    calls.push(options);
+    return options.method === 'PATCH' ? {} : { attachments: [], components: [{ components: [
+      { type: 9, accessory: { media: { url: 'https://cdn.discordapp.com/model.gif' } } },
+      { type: 12, items: [{ media: { url: 'https://cdn.discordapp.com/snapshot.jpg' } }] },
+    ] }] };
+  };
+  await discord.edit({ ...sampleJob, discordMessageId: '123' }, discord.payload(sampleJob, 'Live'), 'token');
+  const items = calls[1].body.components[0].components;
+  assert.equal(items[0].accessory.media.url, 'https://cdn.discordapp.com/model.gif');
+  assert.equal(items[1].items[0].media.url, 'https://cdn.discordapp.com/snapshot.jpg');
+});
 test('only change a BBStreamer-owned profile title, preserving other metadata', async () => {
   const yt = new YouTube({});
   const job = { ...sampleJob, profileName: 'Profile', printName: 'Case', broadcastId: 'video' };

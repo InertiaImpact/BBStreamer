@@ -442,13 +442,19 @@ export class Discord {
     const keep = name => existing.attachments?.find(item => item.filename === name);
     const snapshot = !image?.length && keep('snapshot.jpg');
     const oldModel = keep('model.gif');
-    if (oldModel) model = null;
+    const oldCards = existing.components || [];
+    const oldItems = oldCards.flatMap(card => card.components || []);
+    // Discord may omit component media from attachments after resolving it.
+    const modelUrl = oldItems.find(item => item.type === 9)?.accessory?.media?.url;
+    const snapshotUrl = oldItems.find(item => item.type === 12)?.items?.[0]?.media?.url;
+    if (oldModel || modelUrl) model = null;
     const retained = [snapshot, oldModel].filter(Boolean).map(({ id, filename }) => ({ id, filename }));
     const card = payload.components[0].components;
-    if (oldModel && card[0].type === 10) card[0] = { type: 9, components: [card[0]],
-      accessory: { type: 11, media: { url: 'attachment://model.gif' }, description: 'Rotating print model' } };
-    if (snapshot && !card.some(item => item.type === 12)) card.splice(1, 0,
-      { type: 12, items: [{ media: { url: 'attachment://snapshot.jpg' }, description: 'Printer snapshot' }] });
+    if ((oldModel || modelUrl) && card[0].type === 10) card[0] = { type: 9, components: [card[0]],
+      accessory: { type: 11, media: { url: modelUrl || 'attachment://model.gif' }, description: 'Rotating print model' } };
+    else if (modelUrl && card[0].type === 9) card[0].accessory.media.url = modelUrl;
+    if ((snapshot || (!image?.length && snapshotUrl)) && !card.some(item => item.type === 12)) card.splice(1, 0,
+      { type: 12, items: [{ media: { url: snapshotUrl || 'attachment://snapshot.jpg' }, description: 'Printer snapshot' }] });
     return this.api(`channels/${job.discordChannel}/messages/${job.discordMessageId}`,
       { method: 'PATCH', ...this.messageOptions({ ...payload, content: null, embeds: [] }, token, image, model, retained) });
   }
