@@ -8,6 +8,35 @@ import { Controller } from '../src/controller.mjs';
 import { ServiceError } from '../src/integrations.mjs';
 import { PrintReports } from '../src/printer.mjs';
 import { Store } from '../src/store.mjs';
+import { modelTitle, isProfile } from '../src/project-title.mjs';
+
+test('3MF title survives repeated profile reports and updates the same live print', async t => {
+  const f = fixture(t);
+  const profile = '0.2mm layer, 2 walls, 15% infill';
+  assert.ok(isProfile(profile));
+  assert.ok(!isProfile('Manual case'));
+  const report = { gcode_state: 'RUNNING', subtask_id: '123', subtask_name: profile };
+  f.report('h2c', report);
+  await f.step();
+  f.live('h2c');
+  await f.step();
+  await f.step();
+  const job = f.store.active('h2c');
+  assert.ok(job.discordMessageId);
+  f.controller.resolveTitle = async () => modelTitle('<metadata name="ProfileTitle">Preset</metadata><metadata name="Title">Case &amp; lid</metadata>');
+  let synced;
+  f.youtube.syncTitle = async current => { synced = current.printName; };
+  await f.step();
+  f.report('h2c', report);
+  await f.step();
+  const current = f.store.active('h2c');
+  assert.equal(current.printName, 'Case & lid');
+  assert.equal(synced, current.printName);
+  assert.equal(current.discordTitle, synced);
+  assert.equal(current.broadcastId, job.broadcastId);
+  assert.equal(current.discordMessageId, job.discordMessageId);
+  assert.equal(f.counts.posted, 1);
+});
 
 const testVault = { seal: value => JSON.stringify(value), unseal: value => JSON.parse(value) };
 const fakeIngest = id => ({

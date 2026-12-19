@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { installOverlayTheme } from './overlay-theme.mjs';
+import { installTitleWidget } from './project-title.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 
@@ -37,6 +38,7 @@ export class NativeBoard {
       await access(widgets);
       await mkdir(join(this.folder, 'public', 'widgets'), { recursive: true });
       await cp(widgets, join(this.folder, 'public', 'widgets'), { recursive: true, force: true });
+      await installTitleWidget(this.folder).catch(() => this.log('Project name widget unavailable.'));
       await installOverlayTheme(this.folder).catch(() => this.log('Semi-transparent overlay theme unavailable.'));
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;

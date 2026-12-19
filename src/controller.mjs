@@ -4,6 +4,7 @@ import { YouTube, watchUrl } from './integrations.mjs';
 import { Encoders, encode, openOverlay, previewOverlay } from './media.mjs';
 import { activeStates, differentJob, PrinterMonitor } from './printer.mjs';
 import { readPlannedChanges } from './gcode-stats.mjs';
+import { isProfile } from './project-title.mjs';
 
 const staleMs = 90000;
 const offlineGraceMs = 90000;
@@ -12,7 +13,7 @@ const createGraceMs = 120000;
 
 function jobProgress(report, job) {
   return {
-    printName: report.name ?? job?.printName ?? null,
+    printName: job?.projectTitle ?? report.name ?? job?.printName ?? null,
     printError: report.printError ?? null,
     identity: Object.fromEntries(Object.entries(report.identity).map(([key, value]) => [key, value ?? job?.identity?.[key] ?? null])),
     progress: report.progress ?? job?.progress ?? null,
@@ -260,6 +261,27 @@ export class Controller {
       const view = this.views.get(job.printer);
       const channel = job.channelId || this.store.credentials.google?.channel.id;
       const fresh = this.fresh(view) && activeStates.has(view.report.state);
+      if (fresh && !job.ignored && this.resolveTitle && isProfile(job.printName) &&
+          job.identity?.subtask && (job.titleAttempts ?? 0) < 4) {
+        this.run('Project title', job, async () => {
+          const attempts = (job.titleAttempts ?? 0) + 1;
+          this.store.patchJob(job.id, { titleAttempts: attempts });
+          let title;
+          try { title = await this.resolveTitle(job); }
+          catch { throw Error('Could not verify the current 3MF project name.'); }
+          const current = this.store.job(job.id);
+          if (!current || current.endedAt || current.printName !== job.printName) return;
+          if (!title) { this.store.patchJob(job.id, { titleAttempts: 4 }); return; }
+          this.store.patchJob(job.id, { printName: title, projectTitle: title, profileName: job.printName });
+          this.log(job.printerName + ' · Project title read from the print file');
+        });
+      }
+      if (job.projectTitle && job.liveAt && job.broadcastId && !job.remoteClosed && !job.titleSynced) {
+        this.run('YouTube title', job, async () => {
+          await this.youtube.syncTitle(job);
+          this.store.patchJob(job.id, { titleSynced: true });
+        });
+      }
       if (fresh && !job.ignored && !job.plannedChanges && this.config.printers[job.printer]?.overlay) {
         this.run('Print stats', job, async () => {
           const current = this.store.job(job.id);
@@ -541,7 +563,7 @@ export class Controller {
       view.report.state === 'PAUSE' ? 'Print paused' : 'Live');
     const discordErrorCode = job.printError ?? null;
     if (job.discordMessageId && job.discordLabel === label && (job.discordErrorCode ?? null) === discordErrorCode && !job.endedAt &&
-        this.now() - job.discordUpdatedAt < 600000) return;
+        (!job.projectTitle || job.discordTitle === job.projectTitle) && this.now() - job.discordUpdatedAt < 600000) return;
     const token = this.store.credentials.discordToken;
     const image = session?.media?.snapshot?.() || this.snapshots.get(job.id);
     if (image?.length) this.snapshots.set(job.id, image);
@@ -556,7 +578,7 @@ export class Controller {
         const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image)), token, image);
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         this.store.patchJob(job.id, {
-          discordMessageId: posted.id, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
+          discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
         });
         this.log(`${job.printerName} · Discord announcement posted`);
         return;
@@ -572,7 +594,7 @@ export class Controller {
         job = this.store.patchJob(job.id, { discordMessageId: posted.id });
       }
     }
-    this.store.patchJob(job.id, { discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
+    this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
     if (job.endedAt) this.snapshots.delete(job.id);
   }
 
@@ -682,7 +704,8 @@ export class Controller {
       return [id, {
         name: printer.name, overlay: printer.overlay,
         connection: view.connection === 'Connected' && !this.fresh(view) ? 'Telemetry stale' : view.connection,
-        observedAt: view.report?.observedAt, report: view.report, phase, job, metrics: session?.media?.metrics,
+        observedAt: view.report?.observedAt, report: view.report && job?.projectTitle ?
+          { ...view.report, name: job.projectTitle } : view.report, phase, job, metrics: session?.media?.metrics,
         error, discordError, url: job?.broadcastId ? watchUrl(job.broadcastId) : null,
       }];
     }));

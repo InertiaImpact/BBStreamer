@@ -5,6 +5,19 @@ import { Discord, GoogleLogin, YouTube } from '../src/integrations.mjs';
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const channel = { id: 'channel', name: 'Fixture Channel' };
+test('only change a BBStreamer-owned profile title, preserving other metadata', async () => {
+  const yt = new YouTube({});
+  const job = { ...sampleJob, profileName: 'Profile', printName: 'Case', broadcastId: 'video' };
+  const snippet = { title: 'Profile | H2C', description: yt.marker(job), categoryId: '28', tags: ['print'] };
+  yt.byId = async () => ({ snippet });
+  const edits = [];
+  yt.api = async (...args) => edits.push(args);
+  await yt.syncTitle(job);
+  assert.deepEqual(edits[0][3].body, { id: 'video', snippet: { ...snippet, title: 'Case | H2C', defaultLanguage: undefined } });
+  snippet.title = 'Custom title';
+  await yt.syncTitle(job);
+  assert.equal(edits.length, 1);
+});
 const sampleJob = {
   id: 'fe35c2c6-b7ef-475e-a6f8-9cc2e14afcf2', printerName: 'H2C', printName: 'Test @everyone',
   channelId: channel.id, discordChannel: '100000000000000001', privacy: 'unlisted',

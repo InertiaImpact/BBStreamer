@@ -197,8 +197,26 @@ export class YouTube {
       item => item.snippet?.description?.split('\n').includes(marker));
   }
 
+  title(job) {
+    return [...`${job.printName || '3D print'} | ${job.printerName}`.replace(/[<>]/g, '')].slice(0, 95).join('');
+  }
+
+  async syncTitle(job) {
+    const video = await this.byId(job.channelId, 'videos', 'snippet', job.broadcastId);
+    if (!video?.snippet) throw Error('Waiting for YouTube video metadata.');
+    const { title, categoryId, description, tags, defaultLanguage } = video.snippet;
+    // Leave manually edited titles alone and never send status or privacy fields.
+    if (title !== this.title({ ...job, printName: job.profileName }) ||
+        !description?.split('\n').includes(this.marker(job))) return;
+    await this.api(job.channelId, 'videos', { part: 'snippet' }, {
+      method: 'PUT', body: { id: job.broadcastId, snippet: {
+        title: this.title(job), categoryId, description, tags, defaultLanguage,
+      } },
+    });
+  }
+
   insertBroadcast(job) {
-    const title = [...`${job.printName || '3D print'} | ${job.printerName}`.replace(/[<>]/g, '')].slice(0, 95).join('');
+    const title = this.title(job);
     return this.api(job.channelId, 'liveBroadcasts', { part: broadcastParts }, {
       method: 'POST',
       body: {

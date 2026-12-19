@@ -14,6 +14,7 @@ import { lowerPriority, trustBundle } from './media.mjs';
 import { Store } from './store.mjs';
 import { linuxVault } from './linux-vault.mjs';
 import { NativeBoard } from './native-board.mjs';
+import { projectTitle } from './project-title.mjs';
 import { exportBoardBackup, restoreBoardBackup } from './board-backup.mjs';
 
 const argument = name => {
@@ -98,6 +99,8 @@ async function main() {
       if (!log.destroyed) log.write(`${new Date().toISOString()} ${message.replace(/[\r\n]/g, ' ')}\n`);
     };
     nativeBoard = new NativeBoard(controller.log);
+    controller.resolveTitle = job => projectTitle(nativeBoard, controller.config.printers[job.printer],
+      store.credentials.printers?.[job.printer], job);
     await nativeBoard.start();
     const syncBoardPrinter = async () => {
       try { await nativeBoard.syncPrinter(controller.config.printers, store.credentials); }
