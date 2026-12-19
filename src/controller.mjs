@@ -592,9 +592,11 @@ export class Controller {
       !session?.media?.metrics.frames || session.stopping ? 'Stream reconnecting' :
       view.report.state === 'PAUSE' ? 'Print paused' : 'Live');
     const discordErrorCode = job.printError ?? null;
-    if (job.discordMessageId && job.discordLabel === label && (job.discordErrorCode ?? null) === discordErrorCode && !job.endedAt &&
-        (!job.projectTitle || job.discordTitle === job.projectTitle) && this.now() - job.discordUpdatedAt < 600000) return;
     const token = this.store.credentials.discordToken;
+    const youtubeEmoji = job.broadcastId ? await this.discord.youtubeEmoji?.(token) : null;
+    if (job.discordMessageId && job.discordLabel === label && (job.discordErrorCode ?? null) === discordErrorCode && !job.endedAt &&
+        (!job.projectTitle || job.discordTitle === job.projectTitle) &&
+        (!youtubeEmoji || job.discordYoutubeEmoji === youtubeEmoji.id) && this.now() - job.discordUpdatedAt < 600000) return;
     const image = session?.media?.snapshot?.() || this.snapshots.get(job.id);
     if (image?.length) this.snapshots.set(job.id, image);
     const bot = await this.discord.botId(token);
@@ -608,7 +610,7 @@ export class Controller {
         const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         this.store.patchJob(job.id, {
-          discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
+          discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
         });
         this.log(`${job.printerName} · Discord announcement posted`);
         return;
@@ -624,7 +626,7 @@ export class Controller {
         job = this.store.patchJob(job.id, { discordMessageId: posted.id });
       }
     }
-    this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
+    this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
     if (job.endedAt) { this.snapshots.delete(job.id); this.modelGifs.delete(job.id); }
   }
 
@@ -672,6 +674,7 @@ export class Controller {
     }
     job = this.store.patchJob(job.id, { discordChannel: channel });
     const token = this.store.credentials.discordToken;
+    if (job.broadcastId) await this.discord.youtubeEmoji?.(token);
     const bot = await this.discord.botId(token);
     if (!job.discordMessageId) job = await this.reuseRetryAnnouncement(job, bot, token);
     if (job.discordMessageId) {

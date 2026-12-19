@@ -74,6 +74,25 @@ const sampleJob = {
   startedAt: Date.now(), broadcastId: 'video01', ingestId: 'ingest01',
 };
 
+test('YouTube button uses a reusable app-owned emoji for live and replay', async () => {
+  const api = new Discord({ credentials: { discordToken: 'fixture-token' } });
+  api.botId = async () => '123';
+  const calls = [];
+  api.api = async (path, options) => {
+    calls.push({ path, method: options.method, body: options.body });
+    return options.method === 'POST' ? { id: '456', name: 'bbstreamer_youtube' } : { items: [] };
+  };
+  assert.equal((await api.youtubeEmoji('fixture-token')).id, '456');
+  assert.equal(calls[1].path, 'applications/123/emojis');
+  assert.match(calls[1].body.image, /^data:image\/png;base64,/);
+  assert.equal((await api.youtubeEmoji('fixture-token')).id, '456');
+  assert.equal(calls.length, 2);
+  for (const job of [sampleJob, { ...sampleJob, endedAt: Date.now(), outcome: 'Completed' }]) {
+    const button = api.payload(job, 'Live').components[0].components.find(item => item.type === 1).components[0];
+    assert.deepEqual(button.emoji, { id: '456', name: 'bbstreamer_youtube' });
+  }
+});
+
 test('Google desktop login uses PKCE and persists offline authorization after channel selection', async () => {
   const store = { credentials: {}, saveSettings(_config, secrets) { this.credentials = secrets; } };
   let exchanges = 0;

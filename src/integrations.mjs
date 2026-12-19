@@ -372,6 +372,27 @@ export class Discord {
     return bot.id;
   }
 
+  async youtubeEmoji(token) {
+    const app = await this.botId(token);
+    if (this.cachedYoutubeEmoji?.app === app) return this.cachedYoutubeEmoji.emoji;
+    if (this.emojiAttempt && Date.now() < this.emojiAttempt) return null;
+    if (this.emojiWork) return this.emojiWork;
+    this.emojiWork = (async () => {
+      const list = await this.api(`applications/${app}/emojis`, { token });
+      let emoji = list.items?.find(item => item.name === 'bbstreamer_youtube');
+      if (!emoji) {
+        const bytes = readFileSync(new URL('./youtube-icon.png', import.meta.url));
+        emoji = await this.api(`applications/${app}/emojis`, { method: 'POST', token,
+          body: { name: 'bbstreamer_youtube', image: `data:image/png;base64,${bytes.toString('base64')}` } });
+      }
+      if (!emoji?.id) throw new Error('YouTube emoji unavailable.');
+      this.cachedYoutubeEmoji = { app, emoji: { id: emoji.id, name: emoji.name } };
+      return this.cachedYoutubeEmoji.emoji;
+    })().catch(() => { this.emojiAttempt = Date.now() + 300000; return null; })
+      .finally(() => { this.emojiWork = null; });
+    return this.emojiWork;
+  }
+
   marker(job) { return `Print ${job.id}`; }
 
   payload(job, state, hasSnapshot = false, hasModel = false) {
@@ -389,7 +410,8 @@ export class Discord {
       : [{ type: 10, content: header }];
     if (hasSnapshot) components.push({ type: 12, items: [{ media: { url: 'attachment://snapshot.jpg' }, description: 'Printer snapshot' }] });
     if (job.broadcastId) components.push({ type: 1, components: [{ type: 2, style: 5,
-      label: job.endedAt ? 'Watch replay' : 'Watch live', url: watchUrl(job.broadcastId) }] });
+      label: job.endedAt ? 'Watch replay' : 'Watch live', url: watchUrl(job.broadcastId),
+      ...(this.cachedYoutubeEmoji?.emoji ? { emoji: this.cachedYoutubeEmoji.emoji } : {}) }] });
     else if (job.endedAt) components.push({ type: 10, content: 'Finished while streaming was paused.' });
     components.push({ type: 10, content: `-# ${this.marker(job)}` });
     const cards = [{ type: 17, accent_color: job.endedAt ? (job.outcome === 'Completed' ? 0x48b98c : 0xf0a562) : 0x4c8de1, components }];
