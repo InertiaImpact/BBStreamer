@@ -80,7 +80,7 @@ export class NativeBoard {
   }
 
   async checkPreview() {
-    if (this.stopped || this.checkingPreview || this.previewWorker) return;
+    if (this.stopped || this.checkingPreview || this.previewWorker || Date.now() < (this.previewRetryAt || 0)) return;
     this.checkingPreview = true;
     try {
       const file = join(this.data, 'gcode-diagnostics.json');
@@ -101,7 +101,7 @@ export class NativeBoard {
       child.on('error', () => this.log('Could not start the exterior wall preview.'));
       child.once('close', code => {
         this.previewWorker = null;
-        if (code !== 0) this.previewJob = null;
+        if (code !== 0) { this.previewJob = null; this.previewRetryAt = Date.now() + 120000; }
         if (!this.stopped) this.log(code === 0 ? 'Exterior wall preview ready.' : 'Exterior wall preview unavailable.');
       });
     } catch (error) {

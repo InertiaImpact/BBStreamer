@@ -9,6 +9,13 @@ export function wallPreview(bytes) {
   const layers = [], colors = [];
   let layer, wall = false, tool = 0, x, y, e = 0, relative = false, relativeE = true, path;
   let points = 0;
+  // Spread detail across the entire height on large prints. Empty entries
+  // preserve the original layer numbers used by the progress display.
+  const marker = Buffer.from('; CHANGE_LAYER');
+  let totalLayers = 0, scan = 0;
+  while ((scan = bytes.indexOf(marker, scan)) !== -1) { totalLayers++; scan += marker.length; }
+  const layerStep = Math.max(1, Math.ceil(totalLayers / 256));
+  let layerNumber = -1, selected = false;
   function finish() {
     if (!path) return;
     const last = path.length - 2;
@@ -38,8 +45,16 @@ export function wallPreview(bytes) {
     const line=bytes.toString('utf8',start,end).trim();
     start=end+1;
     if (line.startsWith(';')) {
-      if (line.startsWith('; FEATURE:')) { finish(); wall=line === '; FEATURE: Outer wall'; }
-      else if (line === '; CHANGE_LAYER') { finish(); wall=false; layer={z:0,paths:[]}; layers.push(layer); }
+      if (line.startsWith('; FEATURE:')) {
+        finish();
+        wall=(selected && /^; FEATURE: (?:Outer wall|Overhang wall|Bridge)$/.test(line)) ||
+          /^; FEATURE: (?:Top surface|Bottom surface)$/.test(line);
+      }
+      else if (line === '; CHANGE_LAYER') {
+        finish(); wall=false; layerNumber++;
+        selected = layerNumber % layerStep === 0 || layerNumber === totalLayers - 1;
+        layer={z:0,paths:[]}; layers.push(layer);
+      }
       else if (line.startsWith('; Z_HEIGHT:') && layer) layer.z=Number(line.slice(11));
       else if (line.startsWith('; filament_colour =')) colors.push(...line.slice(19).trim().split(';').map(c=>/^#[\da-f]{6}$/i.test(c)?c:'#aaaaaa'));
       continue;

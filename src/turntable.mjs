@@ -69,9 +69,10 @@ export function turntable(model, width, height) {
         const light = 0.35 + 0.65*Math.max(0,(0.75-0.55*nx+0.75*ny)/Math.sqrt(1.4275*(1+nx*nx+ny*ny)));
         const gain = shade[Math.round(255*light)]/255*(1-edge*0.72);
         const color = tint[hit];
-        pixels[p*4] = (color>>16)*gain + edge*9;
-        pixels[p*4+1] = ((color>>8)&255)*gain + edge*11;
-        pixels[p*4+2] = (color&255)*gain + edge*16;
+        // A small neutral highlight reveals contours on near-black filament.
+        pixels[p*4] = Math.max(color>>16, 34)*gain + edge*9;
+        pixels[p*4+1] = Math.max((color>>8)&255, 34)*gain + edge*11;
+        pixels[p*4+2] = Math.max(color&255, 34)*gain + edge*16;
         pixels[p*4+3] = 255;
       }
     }

@@ -15,3 +15,19 @@ test('exterior preview keeps layer and tool identity, corners and disconnected w
     { z:0.4, paths:[[0,0,100,10,100]] }
   ]);
 });
+
+test('large previews retain overhangs and top surfaces while keeping original layer numbers', () => {
+  const lines = ['M83'];
+  for (let i = 0; i < 300; i++) {
+    lines.push('; CHANGE_LAYER', `; Z_HEIGHT: ${i * 0.2}`, 'G0 X0 Y0',
+      '; FEATURE: Overhang wall', 'G1 X2 E.1',
+      '; FEATURE: Top surface', 'G1 Y2 E.1',
+      '; FEATURE: Support', 'G1 X4 E.1');
+  }
+  const preview = wallPreview(Buffer.from(lines.join('\n')));
+  assert.equal(preview.layers.length, 300);
+  assert.equal(preview.layers[0].paths.length, 2);
+  assert.equal(preview.layers[1].paths.length, 1);
+  assert.equal(preview.layers[299].paths.length, 2);
+  assert.ok(preview.points < 1800);
+});
