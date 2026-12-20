@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseConfig } from '../src/config.mjs';
-import { Discord, GoogleLogin, YouTube } from '../src/integrations.mjs';
+import { Discord, GoogleLogin, YouTube, formatRemaining } from '../src/integrations.mjs';
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const channel = { id: 'channel', name: 'Fixture Channel' };
@@ -73,6 +73,25 @@ const sampleJob = {
   channelId: channel.id, discordChannel: '100000000000000001', privacy: 'unlisted',
   startedAt: Date.now(), broadcastId: 'video01', ingestId: 'ingest01',
 };
+
+test('Discord remaining time uses days, hours and minutes and a localized finish timestamp', () => {
+  for (const [minutes, expected] of [[0, '0m'], [7, '7m'], [60, '1h'], [61, '1h 1m'],
+    [1440, '1d'], [1505, '1d 1h 5m'], [3375, '2d 8h 15m']]) {
+    assert.equal(formatRemaining(minutes), expected);
+  }
+  assert.equal(formatRemaining(null), null);
+  const discord = new Discord({});
+  const now = 1800000000000;
+  const message = discord.payload({ ...sampleJob, remaining: 1505 }, 'Live', false, false, now)
+    .components[0].components[0].content;
+  assert.match(message, /1d 1h 5m left\n🕒 Estimated finish: <t:1800090300:f>/);
+  const paused = discord.payload({ ...sampleJob, remaining: 5 }, 'Print paused', false, false, now)
+    .components[0].components[0].content;
+  assert.doesNotMatch(paused, /Estimated finish/);
+  const ended = discord.payload({ ...sampleJob, remaining: 5, endedAt: now }, 'Completed', false, false, now)
+    .components[0].components[0].content;
+  assert.doesNotMatch(ended, /Estimated finish|5m left/);
+});
 
 test('YouTube button uses a reusable app-owned emoji for live and replay', async () => {
   const api = new Discord({ credentials: { discordToken: 'fixture-token' } });

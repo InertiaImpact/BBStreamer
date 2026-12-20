@@ -317,6 +317,15 @@ function discordText(value) {
   return value.replace(/[\\`*_{}\[\]()<>#+!|~]/g, '\\$&');
 }
 
+export function formatRemaining(minutes) {
+  if (!Number.isFinite(minutes) || minutes < 0) return null;
+  const whole = Math.round(minutes);
+  const days = Math.floor(whole / 1440);
+  const hours = Math.floor((whole % 1440) / 60);
+  const mins = whole % 60;
+  return [days && `${days}d`, hours && `${hours}h`, mins && `${mins}m`].filter(Boolean).join(' ') || '0m';
+}
+
 const snowflakeTime = id => Number((BigInt(id) >> 22n) + 1420070400000n);
 
 const errorCatalogs = new Map();
@@ -395,15 +404,19 @@ export class Discord {
 
   marker(job) { return `Print ${job.id}`; }
 
-  payload(job, state, hasSnapshot = false, hasModel = false) {
+  payload(job, state, hasSnapshot = false, hasModel = false, now = Date.now()) {
     const progress = job.progress == null ? '' : ` · ${job.progress}%`;
     const layers = job.layer != null && job.layers ? ` · Layer ${job.layer}/${job.layers}` : '';
-    const eta = !job.endedAt && job.remaining != null ? ` · ${job.remaining} min left` : '';
+    const remaining = !job.endedAt ? formatRemaining(job.remaining) : null;
+    const eta = remaining != null ? ` · ${remaining} left` : '';
+    // Discord renders this absolute timestamp in each viewer's own time zone.
+    const finish = remaining != null && !['Print paused', 'Printer connection interrupted'].includes(state)
+      ? `\n🕒 Estimated finish: <t:${Math.floor((now + job.remaining * 60000) / 1000)}:f>` : '';
     const elapsed = Math.max(0, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 60000));
     const duration = `${Math.floor(elapsed / 60)}h ${elapsed % 60}m`;
     const planned = job.plannedChanges?.available ? job.plannedChanges : null;
     const summary = job.endedAt ? `\n⏱️ Observed duration: ${duration}\n🧱 Layers: ${job.layer ?? '—'} / ${job.layers ?? '—'}\n🧵 Filament changes (planned): ${planned ? planned.filament : 'unavailable'}\n🔧 Nozzle changes (planned): ${planned ? planned.nozzle : 'unavailable'}` : '';
-    const header = `## ${discordText(job.printName || '3D print')}\n**${discordText(job.printerName)} · ${discordText(state)}**${progress}${layers}${eta}${summary}`;
+    const header = `## ${discordText(job.printName || '3D print')}\n**${discordText(job.printerName)} · ${discordText(state)}**${progress}${layers}${eta}${finish}${summary}`;
     const components = hasModel
       ? [{ type: 9, components: [{ type: 10, content: header }],
           accessory: { type: 11, media: { url: 'attachment://model.gif' }, description: 'Rotating print model' } }]
