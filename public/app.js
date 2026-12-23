@@ -159,7 +159,7 @@ function draw(state) {
   byId('no-printers').hidden = printers.length > 0;
   for (const [id, printer] of printers) {
     const card = cards.get(id) ?? addCard(id);
-    const { connection, report, phase, job, metrics, error, discordError, url, overlay } = printer;
+    const { connection, report, phase, job, metrics, error, discordError, url, overlay, lastRecovery, youtubeIngest } = printer;
     const set = (selector, value) => { card.querySelector(selector).textContent = value; };
     set('h2', printer.name);
     set('.connection', connection);
@@ -180,7 +180,12 @@ function draw(state) {
       metrics?.modelFps ? `${metrics.modelFps} fps model` : '',
       metrics?.recentFps != null ? `${metrics.recentFps} fps encoded (10s)` :
         metrics?.fps ? `${Math.round(metrics.fps)} fps encoded` : '',
-      metrics?.camera ? `Camera · ${metrics.camera}` : '', metrics?.toolpath ? `3D · ${metrics.toolpath}` : ''].filter(Boolean).join('  ·  ');
+      metrics?.cameraFrozen ? 'Camera · image unchanged' : metrics?.camera ? `Camera · ${metrics.camera}` : '',
+      youtubeIngest ? `YouTube ingest · ${youtubeIngest.state}` : '',
+      metrics?.lastOutputFrameAt ? `Last output frame · ${new Date(metrics.lastOutputFrameAt).toLocaleTimeString()}` : '',
+      job?.discordChannel ? `Discord · ${discordError ? 'retrying' : job.discordUpdatedAt ? 'updated ' + new Date(job.discordUpdatedAt).toLocaleTimeString() : 'waiting'}` : 'Discord · not configured',
+      lastRecovery ? `Last recovery · ${new Date(lastRecovery.at).toLocaleTimeString()} — ${lastRecovery.reason}` : '',
+      metrics?.toolpath ? `3D · ${metrics.toolpath}` : ''].filter(Boolean).join('  ·  ');
     set('.card-health', health);
     card.querySelector('.card-health').hidden = !health;
     const errors = [error?.message, discordError?.message].filter(Boolean).join(' ');

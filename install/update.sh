@@ -54,6 +54,8 @@ on_error() {
       cp -a -- "$backup/$item" "$app/$item"
     done
     if [[ -f $backup/revision ]]; then cp -a "$backup/revision" "$app/revision"; else rm -f "$app/revision"; fi
+    cp -a "$backup/bbstreamer.service" /etc/systemd/system/bbstreamer.service
+    systemctl daemon-reload || true
     systemctl start bbstreamer || true
   fi
   echo "Previous files: $backup" >&2
@@ -63,7 +65,8 @@ trap on_error ERR
 
 curl -fsSL --retry 3 "https://codeload.github.com/InertiaImpact/BBStreamer/tar.gz/$revision" -o "$stage/source.tar.gz"
 tar -xzf "$stage/source.tar.gz" --strip-components=1 -C "$stage"
-for item in src public widgets windows package.json package-lock.json; do
+for item in src public widgets windows package.json package-lock.json linux/bbstreamer.service; do
+  if [[ $item == linux/bbstreamer.service ]]; then [[ -f $stage/$item ]] || fail "Missing required $item."; continue; fi
   [[ -e $stage/$item && -e $app/$item ]] || fail "Missing required $item."
 done
 PATH="$app/node/bin:$PATH" "$npm" ci --prefix "$stage" --omit=dev --ignore-scripts --no-audit --no-fund
@@ -71,6 +74,7 @@ PATH="$app/node/bin:$PATH" "$npm" ci --prefix "$stage" --omit=dev --ignore-scrip
 "$node" --check "$stage/public/app.js"
 for item in "${items[@]}"; do cp -a -- "$app/$item" "$backup/$item"; done
 [[ ! -f $app/revision ]] || cp -a "$app/revision" "$backup/revision"
+cp -a /etc/systemd/system/bbstreamer.service "$backup/bbstreamer.service"
 
 check_idle
 systemctl stop bbstreamer
@@ -79,6 +83,8 @@ for item in "${items[@]}"; do
   rm -rf -- "$app/$item"
   cp -a -- "$stage/$item" "$app/$item"
 done
+install -m 0644 "$stage/linux/bbstreamer.service" /etc/systemd/system/bbstreamer.service
+systemctl daemon-reload
 printf '%s\n' "$revision" > "$app/revision"
 systemctl start bbstreamer
 curl -fsS --retry 12 --retry-connrefused --retry-delay 1 --max-time 3 \

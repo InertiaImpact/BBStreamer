@@ -434,6 +434,8 @@ export class Discord {
       cards.push({ type: 17, accent_color: 0xed4245, components: [{ type: 10,
         content: `### ⚠️ Printer needs attention\n${discordText(detail.slice(0, 600))}\n-# Print error · ${code.slice(0, 4)}_${code.slice(4)}` }] });
     }
+    if (!job.endedAt && job.streamWarning) cards.push({ type: 17, accent_color: 0xf0a562, components: [{ type: 10,
+      content: '### ⚠️ Stream connection needs attention\nBBStreamer is recovering from repeated video interruptions.' }] });
     return {
       allowed_mentions: { parse: [] },
       flags: 32768, components: cards,

@@ -377,7 +377,10 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
       partial = Buffer.concat([partial, chunk]);
       let end;
       while ((end = partial.indexOf(endMarker)) >= 0) {
-        if (partial[0] === 255 && partial[1] === 216) snapshot = partial.subarray(0, end + 2);
+        if (partial[0] === 255 && partial[1] === 216) {
+          snapshot = partial.subarray(0, end + 2);
+          metrics.lastOutputFrameAt = Date.now();
+        }
         partial = partial.subarray(end + 2);
       }
       if (partial.length > 8 * 1024 * 1024) partial = Buffer.alloc(0);
@@ -512,6 +515,7 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
     watchdogTimer = setInterval(() => {
       if (stopped || failure) return;
       const sample = watchdog.check(performance.now(), metrics.frames, isPrinting());
+      metrics.cameraFrozen = watchdog.frozen && isPrinting();
       if (sample.recent != null) metrics.recentFps = Math.round(sample.recent * 10) / 10;
       if (sample.reason) {
         failure = new MediaError(sample.reason);

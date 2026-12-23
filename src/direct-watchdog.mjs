@@ -4,6 +4,7 @@ export class DirectWatchdog {
   samples = [];
   frozen = false;
   frozenSince = null;
+  slowSince = null;
 
   cameraEvent(frozen, now, printing) {
     this.frozen = frozen;
@@ -26,8 +27,11 @@ export class DirectWatchdog {
     const sustained = rate(30000);
     let reason;
     if (recent < 5) reason = 'Output averaged below 5 fps for 10 seconds.';
-    else if (sustained < this.targetFps * 2 / 3) reason = `Output averaged below ${this.targetFps * 2 / 3} fps for 30 seconds.`;
-    else if (this.frozenSince != null && now - this.frozenSince >= 45000) {
+    else if (sustained < this.targetFps * 2 / 3 && recent < this.targetFps * 2 / 3) {
+      this.slowSince ??= now;
+      if (now - this.slowSince >= 30000) reason = `Output remained below ${this.targetFps * 2 / 3} fps for a minute.`;
+    } else this.slowSince = null;
+    if (!reason && this.frozenSince != null && now - this.frozenSince >= 45000) {
       reason = 'Printer camera image stopped changing during printing.';
     }
     return {reason, recent, sustained};
@@ -45,6 +49,7 @@ export function superviseDirect(options, start, now = () => performance.now()) {
     if (stopped || restarting) return;
     const time = now();
     if (time - previous < 120000) {
+      options.onRecovery?.(reason + ' Repeated failure. Restarting the full capture pipeline.');
       options.onError(new Error(reason + ' Repeated failure. Restarting the full capture pipeline.'));
       return;
     }

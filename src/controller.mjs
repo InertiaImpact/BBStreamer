@@ -432,10 +432,20 @@ export class Controller {
       session.media = this.media.encode({
         overlay: session.overlay, config, profile, encoder, destination, caFile: this.caFile, camera,
         isPrinting: () => this.views.get(job.printer)?.report?.state === 'RUNNING',
-        onRecovery: reason => this.log(`${job.printerName} · ${reason}`, watchUrl(job.broadcastId)),
+        onRecovery: reason => {
+          const view = this.views.get(job.printer);
+          if (view) {
+            view.lastRecovery = { at: this.now(), reason };
+            view.recoveries = [...(view.recoveries || []).filter(at => this.now() - at < 600000), this.now()];
+          }
+          this.log(`${job.printerName} · ${reason}`, watchUrl(job.broadcastId));
+        },
         onError: error => {
           if (this.closed || this.sessions.get(job.id) !== session || session.stopping) return;
           if (camera) this.log('Direct video interrupted. Reconnecting to the printer camera.');
+          const recoveries = this.views.get(job.printer)?.recoveries || [];
+          const repeated = recoveries.filter(at => this.now() - at < 600000).length;
+          if (repeated >= 3) error.retryMs = Math.min(180000, 15000 * 2 ** Math.min(repeated - 3, 4));
           if (error.fallback && config.encoder === 'auto') {
             const avoid = this.avoidEncoders.get(job.id) ?? new Set();
             avoid.add(encoder);
@@ -511,6 +521,7 @@ export class Controller {
       catch (error) { session.youtubeInactiveAt = null; throw error; }
       if (this.sessions.get(job.id) !== session || session.stopping || this.store.job(job.id)?.endedAt) return;
       const state = stream?.status?.streamStatus;
+      session.youtubeIngest = { state: state || 'unknown', checkedAt: this.now() };
       if (state === 'inactive' || state === 'error') {
         session.youtubeInactiveAt ??= this.now();
         if (this.now() - session.youtubeInactiveAt >= 60000) {
@@ -608,9 +619,10 @@ export class Controller {
       !session?.media?.metrics.frames || session.stopping ? 'Stream reconnecting' :
       view.report.state === 'PAUSE' ? 'Print paused' : 'Live');
     const discordErrorCode = job.printError ?? null;
+    const streamWarning = !job.endedAt && (view?.recoveries || []).filter(at => this.now() - at < 600000).length >= 2;
     const token = this.store.credentials.discordToken;
     const youtubeEmoji = job.broadcastId ? await this.discord.youtubeEmoji?.(token) : null;
-    if (job.discordMessageId && job.discordLabel === label && (job.discordErrorCode ?? null) === discordErrorCode && !job.endedAt &&
+    if (job.discordMessageId && job.discordLabel === label && (job.discordErrorCode ?? null) === discordErrorCode && Boolean(job.discordStreamWarning) === streamWarning && !job.endedAt &&
         (!job.projectTitle || job.discordTitle === job.projectTitle) &&
         (!youtubeEmoji || job.discordYoutubeEmoji === youtubeEmoji.id) && this.now() - job.discordUpdatedAt < 600000) return;
     const image = session?.media?.snapshot?.() || this.snapshots.get(job.id);
@@ -623,26 +635,26 @@ export class Controller {
       if (found) job = this.store.patchJob(job.id, { discordMessageId: found.id });
       else {
         job = this.store.patchJob(job.id, { discordBotId: bot, discordAttemptAt: job.discordAttemptAt || this.now() });
-        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
+        const posted = await this.discord.post(job, this.discord.payload({ ...job, streamWarning }, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         this.store.patchJob(job.id, {
-          discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
+          discordMessageId: posted.id, discordTitle: job.printName, discordLabel: label, discordErrorCode, discordStreamWarning: streamWarning, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt),
         });
         this.log(`${job.printerName} · Discord announcement posted`);
         return;
       }
     }
-    try { await this.discord.edit(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id)); }
+    try { await this.discord.edit(job, this.discord.payload({ ...job, streamWarning }, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id)); }
     catch (error) {
       if (error.status !== 404) throw error;
       if (job.reusedDiscordFrom) {
         job = this.store.patchJob(job.id, { discordMessageId: null, reusedDiscordFrom: null, discordAttemptAt: this.now() });
-        const posted = await this.discord.post(job, this.discord.payload(job, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
+        const posted = await this.discord.post(job, this.discord.payload({ ...job, streamWarning }, label, Boolean(image), this.modelGifs.has(job.id)), token, image, this.modelGifs.get(job.id));
         if (!posted?.id) throw new Error('Discord returned no message ID. Checking channel history.');
         job = this.store.patchJob(job.id, { discordMessageId: posted.id });
       }
     }
-    this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
+    this.store.patchJob(job.id, { discordTitle: job.printName, discordLabel: label, discordErrorCode, discordStreamWarning: streamWarning, discordYoutubeEmoji: youtubeEmoji?.id, discordUpdatedAt: this.now(), discordDone: Boolean(job.endedAt) });
     if (job.endedAt) { this.snapshots.delete(job.id); this.modelGifs.delete(job.id); }
   }
 
@@ -755,7 +767,8 @@ export class Controller {
         connection: view.connection === 'Connected' && !this.fresh(view) ? 'Telemetry stale' : view.connection,
         observedAt: view.report?.observedAt, report: view.report && job?.projectTitle ?
           { ...view.report, name: job.projectTitle } : view.report, phase, job, metrics: session?.media?.metrics,
-        error, discordError, url: job?.broadcastId ? watchUrl(job.broadcastId) : null,
+        error, discordError, lastRecovery: view.lastRecovery, youtubeIngest: session?.youtubeIngest,
+        url: job?.broadcastId ? watchUrl(job.broadcastId) : null,
       }];
     }));
     return {

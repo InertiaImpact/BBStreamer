@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { DirectWatchdog, superviseDirect } from '../src/direct-watchdog.mjs';
 
-test('detects sustained slow output after a long healthy stream', () => {
+test('does not restart for a recovered slowdown, but detects a sustained one', () => {
   const watch = new DirectWatchdog();
   let frames = 900000;
   for (let i = 0; i <= 60; i++) {
@@ -15,9 +15,14 @@ test('detects sustained slow output after a long healthy stream', () => {
     frames += i <= 20 ? 15 : 29;
     const sample = watch.check((i+60)*1000,frames,true);
     if (i === 30) {
-      assert.match(sample.reason,/20 fps/);
+      assert.equal(sample.reason, undefined);
       assert.equal(sample.recent,29);
     }
+  }
+  for (let i = 1; i <= 60; i++) {
+    frames += 15;
+    const sample = watch.check((i + 90) * 1000, frames, true);
+    if (i === 60) assert.match(sample.reason, /20 fps/);
   }
   assert.equal(watch.samples.length,31);
 });
@@ -50,9 +55,9 @@ test('a 20 fps stream recovers from a real sustained slowdown', () => {
     assert.equal(result.reason, undefined);
   }
   const slow = new DirectWatchdog(20);
-  for (let i = 0; i <= 30; i++) {
+  for (let i = 0; i <= 60; i++) {
     const result = slow.check(i * 1000, 1 + i * 10, true);
-    if (i === 30) assert.match(result.reason, /below/);
+    if (i === 60) assert.match(result.reason, /below/);
   }
 });
 
@@ -104,7 +109,7 @@ test('first incident reuses Chromium, a repeated incident triggers full recovery
   assert.match(f.events[1], /full capture pipeline/);
   assert.equal(f.encoders.length,2);
   await f.session.stop();
-  assert.equal(f.events[2],'closed overlay');
+  assert.equal(f.events.at(-1),'closed overlay');
 });
 
 test('a later incident can again reconnect only FFmpeg', async () => {

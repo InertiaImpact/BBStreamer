@@ -16,6 +16,7 @@ import { linuxVault } from './linux-vault.mjs';
 import { NativeBoard } from './native-board.mjs';
 import { projectTitle } from './project-title.mjs';
 import { exportBoardBackup, restoreBoardBackup } from './board-backup.mjs';
+import { startSystemdWatchdog } from './systemd-watchdog.mjs';
 
 const argument = name => {
   const index = process.argv.indexOf(name);
@@ -70,6 +71,7 @@ async function main() {
   const linux = process.platform === 'linux';
   if (!linux && process.platform !== 'win32') throw new Error('BBStreamer requires Windows or Linux.');
   if (linux) process.umask(0o077);
+  const stopWatchdog = startSystemdWatchdog();
   const directory = resolve(argument('--data-dir') ||
     (linux ? '/var/lib/bbstreamer' : join(process.env.LOCALAPPDATA, 'BBStreamer')));
   const port = Number(argument('--port') ?? 8085);
@@ -372,6 +374,7 @@ async function main() {
     close = async () => {
       if (closing) return;
       closing = true;
+      stopWatchdog();
       server.close();
       lanServer?.close();
       boardLanServer?.close();
@@ -386,6 +389,7 @@ async function main() {
     process.once('SIGINT', () => { void close(); });
     process.once('SIGTERM', () => { void close(); });
   } catch (error) {
+    stopWatchdog();
     server?.close();
     lanServer?.close();
     boardLanServer?.close();

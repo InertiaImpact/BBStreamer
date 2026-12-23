@@ -21,6 +21,8 @@ EnvironmentFile=-/etc/bbstreamer/settings
 ExecStart=/usr/bin/env node /opt/bbstreamer/src/main.mjs
 Restart=on-failure
 RestartSec=5
+WatchdogSec=90s
+NotifyAccess=all
 KillMode=mixed
 TimeoutStopSec=45
 
