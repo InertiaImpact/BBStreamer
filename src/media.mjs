@@ -295,7 +295,7 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,` +
     // Only the camera pixels count. Emit freeze transitions without an extra
     // video output or exposing FFmpeg's authenticated input URLs in the log.
-    `freezedetect=n=0.001:d=2,metadata=mode=print:file='pipe\\:2':direct=1,fps=${fps}[cam];` +
+    `freezedetect=n=0.001:d=2,metadata=mode=add:key=bb_frame:value=1,metadata=mode=print:file='pipe\\:2':direct=1,fps=${fps}[cam];` +
     modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
     // Keep the second muxer close to the video clock. Sparse select outputs
     // can block FFmpeg 7's scheduler when syncing multiple live inputs.
@@ -395,6 +395,7 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
   let health;
   let watchdogTimer;
   const watchdog = onWatchdog && new DirectWatchdog(profile.fps);
+  let lastCameraFrame = performance.now();
   let checking = false;
   const closed = new Promise(resolve => child.once('close', resolve));
   const fail = error => {
@@ -435,6 +436,7 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
     const lines = (line + chunk.toString()).split(/\r?\n/);
     line = lines.pop().slice(-128);
     for (const entry of lines) {
+      if (/^bb_frame=1/.test(entry)) lastCameraFrame = performance.now();
       const match = entry.match(/^lavfi\.freezedetect\.freeze_(start|end)=/);
       if (match) watchdog.cameraEvent(match[1] === 'start', performance.now(), isPrinting());
     }
@@ -515,6 +517,9 @@ function startEncoder({ overlay, config, profile, encoder, destination, caFile, 
     watchdogTimer = setInterval(() => {
       if (stopped || failure) return;
       const sample = watchdog.check(performance.now(), metrics.frames, isPrinting());
+      if (isPrinting() && metrics.frames && performance.now() - lastCameraFrame > 30000) {
+        sample.reason = 'Printer camera stopped delivering frames.';
+      }
       metrics.cameraFrozen = watchdog.frozen && isPrinting();
       if (sample.recent != null) metrics.recentFps = Math.round(sample.recent * 10) / 10;
       if (sample.reason) {

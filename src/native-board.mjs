@@ -85,10 +85,9 @@ export class NativeBoard {
     try {
       const file = join(this.data, 'gcode-diagnostics.json');
       const { mtimeMs } = await stat(file);
-      if (mtimeMs === this.previewReport) return;
       const report = JSON.parse(await readFile(file, 'utf8'));
       this.previewReport = mtimeMs;
-      if (report.error?.code !== 'ARCHIVE_LIMIT' || !report.job) return;
+      if (!report.job) return;
       const { print } = JSON.parse(await readFile(join(this.data, 'data.json'), 'utf8'));
       if (!print?._bb_job_id || print.subtask_name !== report.job.name ||
           ['IDLE','FINISH','FAILED'].includes(print.gcode_state)) return;

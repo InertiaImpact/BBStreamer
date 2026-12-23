@@ -54,6 +54,7 @@ test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
   assert.match(result.stdout.toString(), /frame=90\b/);
   // The blinking red overlay must not hide the frozen blue camera.
   assert.match(result.stderr.toString(), /lavfi\.freezedetect\.freeze_start=/);
+  assert.match(result.stderr.toString(), /^bb_frame=1$/m);
   const still = run(['-v','error','-i',jpeg,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-']);
   assert.equal(still.status, 0);
   assert.ok(still.stdout[3*(90*320+55)] > 200);
