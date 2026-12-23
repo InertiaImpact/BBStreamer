@@ -63,9 +63,10 @@ test('a frozen camera is detected despite 30 fps output, with pause and motion r
   assert.equal(watch.check(20000,600,false).reason,undefined);
   assert.equal(watch.check(80000,2400,false).reason,undefined);
   assert.equal(watch.check(81000,2430,true).reason,undefined);
-  assert.match(watch.check(99000,2970,true).reason,/camera image/);
-  watch.cameraEvent(false,99500,true);
-  assert.equal(watch.check(100000,3000,true).reason,undefined);
+  assert.equal(watch.check(99000,2970,true).reason,undefined);
+  assert.match(watch.check(126000,3780,true).reason,/camera image/);
+  watch.cameraEvent(false,126500,true);
+  assert.equal(watch.check(127000,3810,true).reason,undefined);
 });
 
 function fixture() {

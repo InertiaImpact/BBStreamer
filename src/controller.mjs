@@ -502,8 +502,24 @@ export class Controller {
     }
     const live = current.broadcastLife === 'live';
     if (live && !job.liveAt) this.log(`${job.printerName} · Broadcast live on YouTube`, watchUrl(job.broadcastId));
-    this.nextYouTubePoll.set(job.id, this.now() + (live ? 120000 : 10000));
+    this.nextYouTubePoll.set(job.id, this.now() + (live ? 60000 : 10000));
     const session = this.sessions.get(job.id);
+    if (live && session?.media && !session.stopping && current.ingestId &&
+        this.now() - session.startedAt > 90000) {
+      let stream;
+      try { stream = await this.youtube.stream(current.channelId, current.ingestId); }
+      catch (error) { session.youtubeInactiveAt = null; throw error; }
+      if (this.sessions.get(job.id) !== session || session.stopping || this.store.job(job.id)?.endedAt) return;
+      const state = stream?.status?.streamStatus;
+      if (state === 'inactive' || state === 'error') {
+        session.youtubeInactiveAt ??= this.now();
+        if (this.now() - session.youtubeInactiveAt >= 60000) {
+          this.stopSession(job.id);
+          throw new Error('YouTube stopped receiving the stream. Reconnecting the existing broadcast.');
+        }
+        this.nextYouTubePoll.set(job.id, this.now() + 20000);
+      } else session.youtubeInactiveAt = null;
+    }
     if (live || !session?.media || this.now() - session.startedAt <= 90000) return;
     if (current.broadcastLife === 'ready') {
       const stream = await this.youtube.stream(job.channelId, current.ingestId);

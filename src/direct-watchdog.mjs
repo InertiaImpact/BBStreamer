@@ -27,7 +27,7 @@ export class DirectWatchdog {
     let reason;
     if (recent < 5) reason = 'Output averaged below 5 fps for 10 seconds.';
     else if (sustained < this.targetFps * 2 / 3) reason = `Output averaged below ${this.targetFps * 2 / 3} fps for 30 seconds.`;
-    else if (this.frozenSince != null && now - this.frozenSince >= 18000) {
+    else if (this.frozenSince != null && now - this.frozenSince >= 45000) {
       reason = 'Printer camera image stopped changing during printing.';
     }
     return {reason, recent, sustained};

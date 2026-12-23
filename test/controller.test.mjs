@@ -72,6 +72,7 @@ function fixture(t, { maxStreams = 2, automatic = true, youtubePlaylistId = '' }
       return event;
     },
     broadcast: async job => remotes.get(job.id),
+    stream: async () => ({ status: { streamStatus: 'active' } }),
     bind: async job => {
       const event = remotes.get(job.id);
       event.status.lifeCycleStatus = 'ready';
@@ -184,6 +185,35 @@ test('managed H2C keeps direct capture and the same broadcast after repeated int
   assert.equal(f.counts.inserted, 1);
   assert.equal(f.counts.posted, 1);
   assert.equal(f.counts.completed, 0);
+});
+
+test('live ingest recovery waits for sustained YouTube inactivity and reuses the broadcast', async t => {
+  const f = fixture(t);
+  f.report('h2c', { gcode_state: 'RUNNING', subtask_id: '123', subtask_name: 'Fixture' });
+  await f.step();
+  f.live('h2c');
+  await f.step();
+  await f.step();
+  const job = f.store.active('h2c');
+  const session = f.controller.sessions.get(job.id);
+  session.startedAt = 0;
+  let status = 'inactive';
+  f.youtube.stream = async () => ({ status: { streamStatus: status } });
+  await f.controller.checkBroadcast(job);
+  assert.equal(f.counts.stopped, 0);
+  status = 'active';
+  await f.controller.checkBroadcast(job);
+  assert.equal(session.youtubeInactiveAt, null);
+  status = 'inactive';
+  await f.controller.checkBroadcast(job);
+  f.report('h2c', { gcode_state: 'RUNNING' });
+  await f.step(60000);
+  if (session.stopping) await session.stopping;
+  await f.step(7000);
+  assert.equal(f.store.active('h2c').broadcastId, job.broadcastId);
+  assert.equal(f.counts.inserted, 1);
+  assert.equal(f.counts.completed, 0);
+  assert.ok(f.counts.stopped >= 1);
 });
 
 test('printer settings keep existing IDs and codes, accept new printers, and allow an empty list', () => {

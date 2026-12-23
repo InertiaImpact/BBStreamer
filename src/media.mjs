@@ -295,7 +295,7 @@ export function ffmpegArgs(profile, encoder, destination, caFile, direct, camera
     `pad=${direct.width}:${direct.height}:(ow-iw)/2:(oh-ih)/2,crop=${width}:${height}:0:0,setsar=1,format=yuv420p,` +
     // Only the camera pixels count. Emit freeze transitions without an extra
     // video output or exposing FFmpeg's authenticated input URLs in the log.
-    `freezedetect=n=0.0001:d=2,metadata=mode=print:file='pipe\\:2':direct=1,fps=${fps}[cam];` +
+    `freezedetect=n=0.001:d=2,metadata=mode=print:file='pipe\\:2':direct=1,fps=${fps}[cam];` +
     modelFilter + `[0:v]format=yuva420p[ui];[${slot ? 'base' : 'cam'}][ui]overlay=shortest=1,split=2[out][copy];` +
     // Keep the second muxer close to the video clock. Sparse select outputs
     // can block FFmpeg 7's scheduler when syncing multiple live inputs.

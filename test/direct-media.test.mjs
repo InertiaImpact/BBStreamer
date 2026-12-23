@@ -20,6 +20,20 @@ test('direct capture isolates the low-rate overlay from the output rate', () => 
   assert.ok(!legacy.includes('pipe:3'));
 });
 
+test('camera freeze detection tolerates tiny noise while distinguishing movement', t => {
+  const run = args => spawnSync('ffmpeg', args, { timeout: 10000 });
+  if (run(['-version']).error?.code === 'ENOENT') return t.skip('Requires FFmpeg');
+  const filter = "noise=alls=1:allf=t,freezedetect=n=0.001:d=2,metadata=mode=print:file='pipe\\:2':direct=1";
+  const still = run(['-hide_banner','-loglevel','warning','-f','lavfi','-i',
+    'color=c=gray:s=64x64:r=10:d=5','-vf',filter,'-f','null','-']);
+  assert.equal(still.status, 0);
+  assert.match(still.stderr.toString(), /lavfi\.freezedetect\.freeze_start=/);
+  const motion = run(['-hide_banner','-loglevel','warning','-f','lavfi','-i',
+    'testsrc=size=64x64:rate=10:duration=5','-vf',filter,'-f','null','-']);
+  assert.equal(motion.status, 0);
+  assert.doesNotMatch(motion.stderr.toString(), /lavfi\.freezedetect\.freeze_start=/);
+});
+
 test('FFmpeg combines transparent graphics and video into FLV and JPEG', t => {
   const run = (args, options) => spawnSync('ffmpeg', args, {timeout: 10000, ...options});
   if (run(['-version']).error?.code === 'ENOENT') return t.skip('Requires FFmpeg');
